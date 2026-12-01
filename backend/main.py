@@ -5,6 +5,7 @@ import sqlite3
 from typing import List, Dict, Any
 
 from database import init_db, get_db
+from auth_controller import router as auth_router
 
 
 @asynccontextmanager
@@ -149,6 +150,9 @@ def get_users(db: sqlite3.Connection = Depends(get_db)):
         }
         for r in rows
     ]
+
+
+app.include_router(auth_router)
 
 
 @app.get("/api/notifications")
