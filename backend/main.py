@@ -6,6 +6,7 @@ from typing import List, Dict, Any
 
 from database import init_db, get_db
 from notification_service import router as notification_router
+from auth_controller import router as auth_router
 
 
 @asynccontextmanager
@@ -153,4 +154,5 @@ def get_users(db: sqlite3.Connection = Depends(get_db)):
 
 
 app.include_router(notification_router)
+app.include_router(auth_router)
 
