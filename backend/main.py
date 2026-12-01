@@ -7,6 +7,7 @@ from typing import List, Dict, Any
 from database import init_db, get_db
 from notification_service import router as notification_router
 from auth_controller import router as auth_router
+from menu_controller import router as menu_router
 
 
 @asynccontextmanager
@@ -103,31 +104,6 @@ def get_tables():
     return SEED_TABLES
 
 
-@app.get("/api/menu-items")
-def get_menu_items(db: sqlite3.Connection = Depends(get_db)):
-    """Lấy danh sách món ăn mẫu (PB-03)."""
-    cur = db.cursor()
-    cur.execute("""
-        SELECT m.id, m.name, m.default_station_id, s.name as station_name, m.price, m.is_sold_out
-        FROM MenuItem m
-        LEFT JOIN Station s ON m.default_station_id = s.id
-        WHERE m.active = 1
-        ORDER BY m.default_station_id, m.id;
-    """)
-    rows = cur.fetchall()
-    return [
-        {
-            "id": r["id"],
-            "name": r["name"],
-            "default_station_id": r["default_station_id"],
-            "station_name": r["station_name"],
-            "price": r["price"],
-            "is_sold_out": bool(r["is_sold_out"])
-        }
-        for r in rows
-    ]
-
-
 @app.get("/api/users")
 def get_users(db: sqlite3.Connection = Depends(get_db)):
     """Lấy danh sách người dùng mẫu (không trả về mật khẩu)."""
@@ -155,4 +131,5 @@ def get_users(db: sqlite3.Connection = Depends(get_db)):
 
 app.include_router(notification_router)
 app.include_router(auth_router)
+app.include_router(menu_router)
 
