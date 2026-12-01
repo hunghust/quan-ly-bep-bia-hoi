@@ -5,6 +5,7 @@ import sqlite3
 from typing import List, Dict, Any
 
 from database import init_db, get_db
+from notification_service import router as notification_router
 from auth_controller import router as auth_router
 
 
@@ -152,40 +153,6 @@ def get_users(db: sqlite3.Connection = Depends(get_db)):
     ]
 
 
+app.include_router(notification_router)
 app.include_router(auth_router)
-
-
-@app.get("/api/notifications")
-def get_notifications(
-    role: str = None,
-    station_id: str = None,
-    db: sqlite3.Connection = Depends(get_db)
-):
-    """Lấy danh sách thông báo theo role hoặc trạm (PB-04)."""
-    cur = db.cursor()
-    query = "SELECT id, target_role, target_user_id, target_station_id, type, payload, created_at, read_at FROM Notification WHERE 1=1"
-    params = []
-    
-    if role:
-        query += " AND (target_role = ? OR target_role IS NULL)"
-        params.append(role)
-    if station_id:
-        query += " AND (target_station_id = ? OR target_station_id IS NULL)"
-        params.append(station_id)
-        
-    query += " ORDER BY created_at DESC LIMIT 20;"
-    cur.execute(query, params)
-    rows = cur.fetchall()
-    return [
-        {
-            "id": r["id"],
-            "target_role": r["target_role"],
-            "target_station_id": r["target_station_id"],
-            "type": r["type"],
-            "payload": r["payload"],
-            "created_at": r["created_at"],
-            "read_at": r["read_at"]
-        }
-        for r in rows
-    ]
 
