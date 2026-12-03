@@ -157,10 +157,17 @@ export async function getNotifications({ role, stationId, sinceId } = {}) {
   }
 }
 
-export function markNotificationRead(notificationId) {
+export function markNotificationRead(notificationId, { role, stationId, userId } = {}) {
+  const params = new URLSearchParams();
+  if (role) params.set('role', role);
+  if (stationId) params.set('station_id', stationId);
+  if (userId != null) params.set('user_id', String(userId));
+  const qs = params.toString();
+  const path = `/api/notifications/${notificationId}/read${qs ? `?${qs}` : ''}`;
+
   return requestWithMockFallback(
-    `/api/notifications/${notificationId}/read`,
-    { method: 'PUT' },
+    path,
+    { method: 'PATCH' },
     () => {
       const now = new Date().toISOString();
       mockState.notifications = mockState.notifications.map((n) =>
@@ -175,7 +182,7 @@ export function markNotificationRead(notificationId) {
 // Xác thực (PB-06, PB-08)
 // ============================================================================
 export async function login(username, password) {
-  return requestWithMockFallback(
+  const res = await requestWithMockFallback(
     '/api/auth/login',
     {
       method: 'POST',
@@ -188,13 +195,24 @@ export async function login(username, password) {
         throw new ApiError('Tên đăng nhập hoặc mật khẩu không chính xác.', 401);
       }
       return {
-        token: `mock-token-${matched.username}`,
+        access_token: `mock-token-${matched.username}`,
+        token_type: 'bearer',
         expires_in: 28800,
         user: matched,
         isMock: true,
       };
     }
   );
+
+  const token = res?.access_token || res?.token;
+  if (token && res?.user) {
+    saveSession(token, res.user);
+  }
+  return { ...res, token };
+}
+
+export function getMe() {
+  return request('/api/auth/me');
 }
 
 export async function logout() {

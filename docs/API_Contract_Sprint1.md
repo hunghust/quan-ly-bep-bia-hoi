@@ -34,8 +34,11 @@
 - **Response `200 OK`**:
   ```json
   {
-    "token": "jwt_or_session_token",
+    "access_token": "jwt_or_hmac_token",
+    "token_type": "bearer",
     "expires_in": 28800,
+    "expires_at": 1764800000,
+    "home_screen": "MH-W1",
     "user": {
       "id": 6,
       "username": "waiter_01",
@@ -47,11 +50,15 @@
   }
   ```
 - **Lỗi**:
-  - Sai username hoặc password (`401`): `{ "detail": "Tên đăng nhập hoặc mật khẩu không chính xác." }` (không lộ user có tồn tại hay không).
-  - Tài khoản `active = 0` (`403`): `{ "detail": "Tài khoản đã bị vô hiệu hóa." }`
+  - Sai username hoặc password (`401`): `{ "detail": "Tên đăng nhập hoặc mật khẩu không đúng." }` (không lộ user có tồn tại hay không).
+  - Tài khoản `active = 0` (`403`): `{ "detail": "Tài khoản đã bị tạm khoá, vui lòng liên hệ quản lý." }`
+
+### `GET /api/auth/me` (`PB-06`)
+- **Header**: `Authorization: Bearer <access_token>`
+- **Response `200 OK`**: Thông tin đối tượng `user` đang đăng nhập.
 
 ### `POST /api/auth/logout` (`PB-08`)
-- **Header**: `Authorization: Bearer <token>`
+- **Header**: `Authorization: Bearer <access_token>`
 - **Response `200 OK`**: `{ "message": "Đã đăng xuất thành công." }`
 
 ---
@@ -61,7 +68,7 @@
 Các loại `type` chuẩn: `order_new`, `order_updated`, `item_new`, `item_ready`, `item_overdue`, `item_cancel_rejected`, `low_stock`, `menu_changed`.
 
 ### `GET /api/notifications`
-- **Query Params**: `?role=waiter&station_id=ST01&since_id=0&unread_only=false`
+- **Query Params**: `?role=waiter&station_id=ST01&user_id=6&since_id=0&unread_only=false`
 - **Response `200 OK`**:
   ```json
   [
@@ -78,8 +85,16 @@ Các loại `type` chuẩn: `order_new`, `order_updated`, `item_new`, `item_read
   ]
   ```
 
-### `PUT /api/notifications/{notification_id}/read`
-- **Response `200 OK`**: `{ "id": 12, "read_at": "2026-11-27 18:10:20" }`
+### `GET /api/notifications/unread-count`
+- **Query Params**: `?role=waiter&station_id=ST01&user_id=6`
+- **Response `200 OK`**: `{ "unread_count": 1, "latest_id": 12 }`
+
+### `PATCH /api/notifications/{notification_id}/read`
+- **Response `200 OK`**: Đối tượng thông báo đã cập nhật `read_at`.
+
+### `PATCH /api/notifications/read-all`
+- **Query Params**: `?role=waiter&station_id=ST01&user_id=6`
+- **Response `200 OK`**: `{ "marked_count": 3 }`
 
 ---
 
