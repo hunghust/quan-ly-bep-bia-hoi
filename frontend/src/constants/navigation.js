@@ -18,3 +18,4 @@ export const ROLE_NAV_ITEMS = {
     { id: 'cook_kds', label: 'Màn hình trạm bếp', screenCode: 'MH-K1', icon: '🔥' },
   ],
 };
+

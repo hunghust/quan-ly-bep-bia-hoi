@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import AppLayout from './components/AppLayout';
-import { ROLE_NAV_ITEMS } from './constants/navigation';
 import DishCard from './components/DishCard';
 import ConfirmModal from './components/ConfirmModal';
+import { ROLE_NAV_ITEMS } from './constants/navigation';
 import {
   getHealth,
   getMenuItems,
   getNotifications,
+  getStations,
   getTables,
   getUsers,
   logout,
@@ -25,6 +26,7 @@ const FALLBACK_USER = {
 export default function App() {
   const [backendHealthy, setBackendHealthy] = useState(false);
   const [users, setUsers] = useState([]);
+  const [stations, setStations] = useState([]);
   const [tables, setTables] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
   const [notifications, setNotifications] = useState([]);
@@ -32,7 +34,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(FALLBACK_USER);
   const [activePage, setActivePage] = useState(ROLE_NAV_ITEMS.waiter[0].id);
 
-  const [confirmSampleOpen, setConfirmSampleOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null);
   const [statusMessage, setStatusMessage] = useState('');
 
   // Nạp dữ liệu nền tảng (PB-03) từ Backend
@@ -52,6 +54,7 @@ export default function App() {
       })
       .catch(() => {});
 
+    getStations().then(setStations).catch(() => {});
     getTables().then(setTables).catch(() => {});
     getMenuItems().then(setMenuItems).catch(() => {});
   }, []);
@@ -83,7 +86,7 @@ export default function App() {
 
   async function handleLogout() {
     await logout();
-    setStatusMessage('Đã kích hoạt luồng Đăng xuất (sẽ chuyển về màn MH-01 sau khi làm PB-07 & PB-08).');
+    setStatusMessage('Đã xác nhận đăng xuất (sẽ quay về màn hình Đăng nhập khi ghép API PB-06/PB-07).');
   }
 
   return (
@@ -99,37 +102,33 @@ export default function App() {
       onSwitchDemoUser={handleSwitchDemoUser}
     >
       {statusMessage && (
-        <div className="mb-5 rounded-xl bg-amber-500/15 border border-amber-500/40 px-4 py-3 text-sm text-amber-200 flex items-center justify-between">
-          <span>{statusMessage}</span>
+        <div className="mb-5 rounded-xl bg-amber-50 border border-amber-300 px-4 py-3 text-sm text-amber-950 flex items-center justify-between gap-3 shadow-2xs">
+          <span className="font-medium">{statusMessage}</span>
           <button
             type="button"
             onClick={() => setStatusMessage('')}
-            className="text-xs font-bold px-2 py-1 text-amber-300 cursor-pointer"
+            className="text-xs font-bold px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 shrink-0 cursor-pointer"
           >
             Đóng
           </button>
         </div>
       )}
 
-      {/* Khung trang Waiter: Tạo order (MH-W1) */}
+      {/* Waiter: Thực đơn gọi món */}
       {activePage === 'waiter_order' && (
-        <div className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-2xs">
             <div>
-              <h2 className="text-xl font-bold text-white">
-                Tạo Order Mới (Khung MH-W1)
+              <h2 className="text-lg sm:text-xl font-extrabold text-stone-900">
+                Thực Đơn Gọi Món
               </h2>
-              <p className="text-sm text-slate-400">
-                Dữ liệu thật từ SQLite: {tables.length} bàn sẵn sàng • {menuItems.length} món trong thực đơn.
+              <p className="text-sm text-stone-600 mt-0.5 tabular-nums">
+                {tables.length} bàn đang phục vụ • {menuItems.length} món ăn và đồ uống
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setConfirmSampleOpen(true)}
-              className="min-h-[46px] px-5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm cursor-pointer"
-            >
-              Thử hộp thoại xác nhận (ConfirmModal)
-            </button>
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200">
+              Chọn món để tạo đơn cho bàn
+            </span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -142,7 +141,7 @@ export default function App() {
                 price={item.price}
                 isSoldOut={item.is_sold_out}
                 onSelect={() =>
-                  setStatusMessage(`Đã bấm thử thẻ món "${item.name}" — sẵn sàng nối giỏ order ở PB-11.`)
+                  setStatusMessage(`Đã chọn món "${item.name}" — chức năng giỏ hàng & gửi đơn sẽ hoàn thiện tiếp.`)
                 }
               />
             ))}
@@ -150,20 +149,22 @@ export default function App() {
         </div>
       )}
 
-      {/* Khung trang Waiter: Đơn & Món cần bưng (MH-W2) */}
+      {/* Waiter: Món sẵn sàng cần bưng */}
       {activePage === 'waiter_ready' && (
         <div className="space-y-5">
-          <div>
-            <h2 className="text-xl font-bold text-white">Đơn Của Bàn & Món Cần Bưng (Khung MH-W2)</h2>
-            <p className="text-sm text-slate-400">
-              Hiển thị thẻ vé món dùng chung khi bếp báo hoàn thành (`ready`) để Waiter bấm Đã bưng (PB-18).
+          <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-2xs">
+            <h2 className="text-lg sm:text-xl font-extrabold text-stone-900">
+              Món Sẵn Sàng Cần Bưng
+            </h2>
+            <p className="text-sm text-stone-600 mt-0.5">
+              Theo dõi các món bếp vừa hoàn thành để nhanh chóng mang ra phục vụ khách tại bàn.
             </p>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <DishCard
               mode="ticket"
               tableNo="Bàn 01"
-              stationLabel="ST01 - Trạm Nướng"
+              stationLabel="Trạm Nướng (ST01)"
               dishName="Chân gà nướng muối ớt (Đĩa 6 chiếc)"
               quantity={2}
               note="Nướng kỹ, thêm muối ớt xanh"
@@ -172,8 +173,16 @@ export default function App() {
             >
               <button
                 type="button"
-                onClick={() => setConfirmSampleOpen(true)}
-                className="min-h-[46px] flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm cursor-pointer"
+                onClick={() =>
+                  setConfirmAction({
+                    title: 'Xác nhận đã bưng món ra bàn',
+                    message: 'Xác nhận đã mang "Chân gà nướng muối ớt (×2)" ra Bàn 01?',
+                    confirmText: 'Đã bưng ra bàn',
+                    variant: 'success',
+                    onDone: 'Đã đánh dấu món hoàn tất phục vụ cho Bàn 01.',
+                  })
+                }
+                className="min-h-[48px] flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-xs cursor-pointer"
               >
                 Đã bưng ra bàn
               </button>
@@ -182,16 +191,18 @@ export default function App() {
         </div>
       )}
 
-      {/* Khung trang Bếp trưởng: Order chờ xác nhận (MH-B1) */}
+      {/* Bếp trưởng: Đơn gọi món chờ duyệt */}
       {activePage === 'chef_pending' && (
         <div className="space-y-5">
-          <div>
-            <h2 className="text-xl font-bold text-white">Order Tổng Chờ Xác Nhận (Khung MH-B1)</h2>
-            <p className="text-sm text-slate-400">
-              Khu vực tiếp nhận đơn từ Waiter và bấm Xác nhận để tách món xuống các trạm (PB-12, PB-13).
+          <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-2xs">
+            <h2 className="text-lg sm:text-xl font-extrabold text-stone-900">
+              Đơn Gọi Món Chờ Duyệt
+            </h2>
+            <p className="text-sm text-stone-600 mt-0.5">
+              Kiểm tra danh sách món từ nhân viên phục vụ và xác nhận để hệ thống tự động tách về từng trạm bếp.
             </p>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <DishCard
               mode="ticket"
               tableNo="Bàn 03"
@@ -200,12 +211,20 @@ export default function App() {
               quantity={1}
               note="Ít dầu, nhiều tỏi"
               status="awaiting_confirm"
-              elapsedText="Vừa gửi từ waiter_01"
+              elapsedText="Vừa gửi bởi Phạm Minh Tuấn"
             >
               <button
                 type="button"
-                onClick={() => setConfirmSampleOpen(true)}
-                className="min-h-[46px] flex-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm cursor-pointer"
+                onClick={() =>
+                  setConfirmAction({
+                    title: 'Xác nhận duyệt đơn gọi món',
+                    message: 'Xác nhận đơn Bàn 03 và tách các món xuống trạm chế biến?',
+                    confirmText: 'Xác nhận tách trạm',
+                    variant: 'primary',
+                    onDone: 'Đã duyệt đơn Bàn 03 và đẩy món về trạm chế biến.',
+                  })
+                }
+                className="min-h-[48px] flex-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-sm shadow-xs cursor-pointer"
               >
                 Xác nhận tách trạm
               </button>
@@ -214,29 +233,60 @@ export default function App() {
         </div>
       )}
 
-      {/* Khung trang Bếp trưởng: Sơ đồ trạm (MH-B2) */}
+      {/* Bếp trưởng: Sơ đồ trạm bếp */}
       {activePage === 'chef_board' && (
-        <div className="rounded-2xl bg-slate-800/70 border border-slate-700 p-6 space-y-2">
-          <h2 className="text-xl font-bold text-white">Sơ Đồ Món Theo Trạm (Khung MH-B2)</h2>
-          <p className="text-sm text-slate-300">
-            Khung điều hướng sẵn sàng cho màn hình sơ đồ tải 4 trạm bếp và điều chuyển món (PB-23, PB-25 ở Sprint 2).
-          </p>
-        </div>
-      )}
-
-      {/* Khung trang Đầu bếp trạm: KDS trạm (MH-K1) */}
-      {activePage === 'cook_kds' && (
         <div className="space-y-5">
-          <div>
-            <h2 className="text-xl font-bold text-white">
-              Màn Hình KDS — {currentUser.station_name || currentUser.station_id} (Khung MH-K1)
+          <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-2xs">
+            <h2 className="text-lg sm:text-xl font-extrabold text-stone-900">
+              Sơ Đồ Theo Dõi Các Trạm Bếp
             </h2>
-            <p className="text-sm text-slate-400">
-              Hiển thị thẻ món của trạm theo thứ tự gửi (FIFO) kèm đồng hồ 10 phút và nút chuyển trạng thái (PB-15, PB-16, PB-17).
+            <p className="text-sm text-stone-600 mt-0.5">
+              Tổng quan {stations.length} trạm chế biến hiện có trong khu bếp để theo dõi tải và điều phối món.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {stations.map((st) => (
+              <div
+                key={st.id}
+                className="rounded-2xl bg-white border border-stone-200 p-5 shadow-2xs flex flex-col justify-between gap-3"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="text-xs font-mono font-bold px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 border border-amber-200">
+                      {st.id}
+                    </span>
+                    <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                      Đang mở
+                    </span>
+                  </div>
+                  <h3 className="text-base font-bold text-stone-900">{st.name}</h3>
+                  <p className="text-xs sm:text-sm text-stone-600 mt-1.5 leading-relaxed">
+                    {st.description}
+                  </p>
+                </div>
+                <div className="pt-3 border-t border-stone-100 text-xs font-medium text-stone-500">
+                  Sẵn sàng nhận vé món
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Đầu bếp trạm: Bảng chế biến KDS */}
+      {activePage === 'cook_kds' && (
+        <div className="space-y-5">
+          <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-2xs">
+            <h2 className="text-lg sm:text-xl font-extrabold text-stone-900">
+              Màn Hình Bếp — {currentUser.station_name || currentUser.station_id}
+            </h2>
+            <p className="text-sm text-stone-600 mt-0.5">
+              Các món được xếp theo thứ tự gửi từ sớm đến muộn (vào trước làm trước).
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <DishCard
               mode="ticket"
               tableNo="Bàn 02"
@@ -248,8 +298,8 @@ export default function App() {
             >
               <button
                 type="button"
-                onClick={() => setStatusMessage('Nút mẫu "Nhận món" trên MH-K1 — sẽ nối KitchenController ở PB-16.')}
-                className="min-h-[46px] flex-1 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-sm cursor-pointer"
+                onClick={() => setStatusMessage('Đã bấm Nhận món "Dải lợn nướng than hoa" cho Bàn 02.')}
+                className="min-h-[48px] flex-1 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-sm shadow-xs cursor-pointer"
               >
                 Nhận món
               </button>
@@ -267,8 +317,8 @@ export default function App() {
             >
               <button
                 type="button"
-                onClick={() => setStatusMessage('Nút mẫu "Hoàn thành" trên MH-K1 — sẽ nối KitchenController ở PB-17.')}
-                className="min-h-[46px] flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm cursor-pointer"
+                onClick={() => setStatusMessage('Đã báo Hoàn thành món "Chân gà nướng muối ớt" cho Bàn 04.')}
+                className="min-h-[48px] flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-xs cursor-pointer"
               >
                 Hoàn thành
               </button>
@@ -278,15 +328,16 @@ export default function App() {
       )}
 
       <ConfirmModal
-        open={confirmSampleOpen}
-        title="Hộp thoại xác nhận dùng chung"
-        message="Đây là thành phần ConfirmModal của PB-05, thiết kế nút bấm lớn cho thao tác cảm ứng trên tablet."
-        confirmText="Đồng ý"
-        cancelText="Đóng"
-        onCancel={() => setConfirmSampleOpen(false)}
+        open={Boolean(confirmAction)}
+        title={confirmAction?.title}
+        message={confirmAction?.message}
+        confirmText={confirmAction?.confirmText}
+        variant={confirmAction?.variant || 'primary'}
+        onCancel={() => setConfirmAction(null)}
         onConfirm={() => {
-          setConfirmSampleOpen(false);
-          setStatusMessage('Đã xác nhận qua ConfirmModal dùng chung.');
+          const doneMsg = confirmAction?.onDone || 'Đã xác nhận thao tác.';
+          setConfirmAction(null);
+          setStatusMessage(doneMsg);
         }}
       />
     </AppLayout>

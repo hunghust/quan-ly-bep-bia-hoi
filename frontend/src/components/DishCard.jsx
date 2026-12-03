@@ -3,33 +3,33 @@ import React from 'react';
 const STATUS_BADGES = {
   awaiting_confirm: {
     label: 'Chờ bếp trưởng duyệt',
-    cardBorder: 'border-slate-600',
-    badgeClass: 'bg-slate-700 text-slate-200 border-slate-500',
+    cardClass: 'border-stone-300 bg-white',
+    badgeClass: 'bg-stone-100 text-stone-700 border-stone-300',
   },
   pending: {
     label: 'Chờ chế biến',
-    cardBorder: 'border-amber-500/50',
-    badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/50',
+    cardClass: 'border-amber-400 bg-white',
+    badgeClass: 'bg-amber-100 text-amber-900 border-amber-300',
   },
   cooking: {
     label: 'Đang nấu',
-    cardBorder: 'border-sky-500',
-    badgeClass: 'bg-sky-600/30 text-sky-200 border-sky-400',
+    cardClass: 'border-sky-500 bg-sky-50/40',
+    badgeClass: 'bg-sky-100 text-sky-900 border-sky-300',
   },
   ready: {
     label: 'Sẵn sàng ra đồ',
-    cardBorder: 'border-emerald-500',
-    badgeClass: 'bg-emerald-600/30 text-emerald-200 border-emerald-400',
+    cardClass: 'border-emerald-500 bg-emerald-50/40',
+    badgeClass: 'bg-emerald-100 text-emerald-900 border-emerald-300',
   },
   completed: {
     label: 'Đã bưng ra bàn',
-    cardBorder: 'border-teal-600/60',
-    badgeClass: 'bg-teal-900/60 text-teal-200 border-teal-600',
+    cardClass: 'border-teal-500 bg-teal-50/30',
+    badgeClass: 'bg-teal-100 text-teal-900 border-teal-300',
   },
   cancelled: {
     label: 'Đã huỷ',
-    cardBorder: 'border-rose-700/60',
-    badgeClass: 'bg-rose-900/60 text-rose-200 border-rose-600',
+    cardClass: 'border-rose-400 bg-rose-50/40',
+    badgeClass: 'bg-rose-100 text-rose-900 border-rose-300',
   },
 };
 
@@ -51,37 +51,37 @@ export default function DishCard({
   isOverdue = false,
   elapsedText,
   onSelect,
-  selectLabel = '+ Thêm món',
+  selectLabel = '+ Thêm vào đơn',
   children,
 }) {
   if (mode === 'menu') {
     return (
       <div
-        className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 transition ${
+        className={`rounded-2xl border p-4 flex flex-col justify-between gap-3.5 transition ${
           isSoldOut
-            ? 'bg-slate-900/50 border-slate-800 opacity-55'
-            : 'bg-slate-800/80 border-slate-700 hover:border-amber-500/60'
+            ? 'bg-stone-100 border-stone-200 opacity-75'
+            : 'bg-white border-stone-200 shadow-2xs hover:shadow-md hover:border-amber-400'
         }`}
       >
         <div>
-          <div className="flex items-start justify-between gap-2 mb-2">
-            <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-700 text-amber-300">
+          <div className="flex items-start justify-between gap-2 mb-2.5">
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/80">
               {stationLabel}
             </span>
             {isSoldOut ? (
-              <span className="text-xs font-bold px-2.5 py-0.5 rounded bg-rose-900/70 text-rose-200 border border-rose-600">
+              <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200">
                 Hết hàng
               </span>
             ) : (
-              <span className="text-xs font-medium px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
                 Còn món
               </span>
             )}
           </div>
 
-          <h4 className="text-base font-bold text-white leading-snug">{dishName}</h4>
+          <h3 className="text-base font-bold text-stone-900 leading-snug">{dishName}</h3>
           {typeof price === 'number' && price > 0 && (
-            <p className="mt-1 text-sm font-mono text-amber-400">
+            <p className="mt-1.5 text-base font-extrabold text-amber-700 tabular-nums">
               {price.toLocaleString('vi-VN')} đ
             </p>
           )}
@@ -92,10 +92,10 @@ export default function DishCard({
             type="button"
             disabled={isSoldOut}
             onClick={onSelect}
-            className={`min-h-[46px] w-full rounded-xl font-bold text-sm transition ${
+            className={`min-h-[48px] w-full rounded-xl font-bold text-sm transition ${
               isSoldOut
-                ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed'
-                : 'bg-amber-500 hover:bg-amber-400 text-slate-950 active:scale-[0.98] cursor-pointer'
+                ? 'bg-stone-200 text-stone-500 border border-stone-300 cursor-not-allowed'
+                : 'bg-amber-500 hover:bg-amber-400 text-stone-950 shadow-xs active:scale-[0.98] cursor-pointer'
             }`}
           >
             {isSoldOut ? 'Tạm ngưng phục vụ' : selectLabel}
@@ -109,20 +109,20 @@ export default function DishCard({
 
   return (
     <div
-      className={`rounded-2xl border-2 p-4 bg-slate-800/90 flex flex-col justify-between gap-3 transition ${
-        isOverdue ? 'border-rose-500 ring-2 ring-rose-500/40' : statusMeta.cardBorder
+      className={`rounded-2xl border-2 p-4 sm:p-5 shadow-xs flex flex-col justify-between gap-3.5 transition ${
+        isOverdue ? 'border-rose-500 bg-rose-50/40 ring-2 ring-rose-500/30' : statusMeta.cardClass
       }`}
     >
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {tableNo && (
-              <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-amber-300 font-bold text-sm border border-slate-700">
+              <span className="px-3 py-1 rounded-xl bg-stone-900 text-amber-300 font-extrabold text-sm sm:text-base tabular-nums">
                 {tableNo}
               </span>
             )}
             {stationLabel && (
-              <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-700 text-slate-200">
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-stone-100 text-stone-700 border border-stone-200">
                 {stationLabel}
               </span>
             )}
@@ -135,28 +135,32 @@ export default function DishCard({
         </div>
 
         <div className="flex items-baseline justify-between gap-3">
-          <h4 className="text-base sm:text-lg font-bold text-white leading-snug">{dishName}</h4>
+          <h3 className="text-base sm:text-lg font-bold text-stone-900 leading-snug">{dishName}</h3>
           {quantity != null && (
-            <span className="shrink-0 text-base font-extrabold text-amber-400 bg-amber-500/15 px-2.5 py-0.5 rounded-lg">
+            <span className="shrink-0 text-base sm:text-lg font-extrabold text-amber-800 bg-amber-100 border border-amber-200 px-3 py-0.5 rounded-xl tabular-nums">
               ×{quantity}
             </span>
           )}
         </div>
 
         {note && (
-          <p className="text-sm text-amber-200 bg-amber-950/50 border border-amber-800/60 rounded-xl px-3 py-2">
-            Ghi chú: <span className="font-medium">{note}</span>
+          <p className="text-sm text-amber-950 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
+            <span className="font-semibold">Ghi chú:</span> {note}
           </p>
         )}
 
         {elapsedText && (
-          <p className={`text-xs font-mono ${isOverdue ? 'text-rose-400 font-bold' : 'text-slate-400'}`}>
+          <p
+            className={`text-xs sm:text-sm font-medium tabular-nums ${
+              isOverdue ? 'text-rose-700 font-bold' : 'text-stone-600'
+            }`}
+          >
             ⏱ {elapsedText}
           </p>
         )}
       </div>
 
-      {children && <div className="pt-2 border-t border-slate-700/70 flex flex-wrap gap-2">{children}</div>}
+      {children && <div className="pt-2.5 border-t border-stone-200/80 flex flex-wrap gap-2">{children}</div>}
     </div>
   );
 }
