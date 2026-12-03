@@ -1,334 +1,345 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
+import AppLayout from './components/AppLayout';
+import DishCard from './components/DishCard';
+import ConfirmModal from './components/ConfirmModal';
+import { ROLE_NAV_ITEMS } from './constants/navigation';
+import {
+  getHealth,
+  getMenuItems,
+  getNotifications,
+  getStations,
+  getTables,
+  getUsers,
+  logout,
+  markNotificationRead,
+} from './services/api';
+
+const FALLBACK_USER = {
+  id: 6,
+  username: 'waiter_01',
+  full_name: 'Phạm Minh Tuấn (Phục Vụ)',
+  role: 'waiter',
+  station_id: null,
+  station_name: null,
+};
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('overview');
-  const [health, setHealth] = useState(null);
-  const [stations, setStations] = useState([]);
-  const [menuItems, setMenuItems] = useState([]);
+  const [backendHealthy, setBackendHealthy] = useState(false);
   const [users, setUsers] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [stations, setStations] = useState([]);
+  const [tables, setTables] = useState([]);
+  const [menuItems, setMenuItems] = useState([]);
+  const [notifications, setNotifications] = useState([]);
 
+  const [currentUser, setCurrentUser] = useState(FALLBACK_USER);
+  const [activePage, setActivePage] = useState(ROLE_NAV_ITEMS.waiter[0].id);
+
+  const [confirmAction, setConfirmAction] = useState(null);
+  const [statusMessage, setStatusMessage] = useState('');
+
+  // Nạp dữ liệu nền tảng (PB-03) từ Backend
   useEffect(() => {
-    // Gọi API backend kiểm tra kết nối
-    fetch('/api/health')
-      .then(res => res.json())
-      .then(data => setHealth(data))
-      .catch(() => setHealth({ status: 'offline' }));
+    getHealth()
+      .then((h) => setBackendHealthy(h?.status === 'healthy'))
+      .catch(() => setBackendHealthy(false));
 
-    fetch('/api/stations')
-      .then(res => res.json())
-      .then(data => setStations(data))
-      .catch(() => setStations([]));
-
-    fetch('/api/menu-items')
-      .then(res => res.json())
-      .then(data => setMenuItems(data))
-      .catch(() => setMenuItems([]));
-
-    fetch('/api/users')
-      .then(res => res.json())
-      .then(data => {
-        setUsers(data);
-        setLoading(false);
+    getUsers()
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          setUsers(list);
+          const defaultWaiter = list.find((u) => u.role === 'waiter') || list[0];
+          setCurrentUser(defaultWaiter);
+          setActivePage(ROLE_NAV_ITEMS[defaultWaiter.role][0].id);
+        }
       })
-      .catch(() => setLoading(false));
+      .catch(() => {});
+
+    getStations().then(setStations).catch(() => {});
+    getTables().then(setTables).catch(() => {});
+    getMenuItems().then(setMenuItems).catch(() => {});
   }, []);
 
+  // Nạp thông báo theo vai trò/trạm hiện tại (PB-04 / PB-05)
+  useEffect(() => {
+    if (!currentUser) return;
+    getNotifications({
+      role: currentUser.role,
+      stationId: currentUser.station_id,
+    }).then(setNotifications);
+  }, [currentUser]);
+
+  function handleSwitchDemoUser(username) {
+    const found = users.find((u) => u.username === username);
+    if (!found) return;
+    setCurrentUser(found);
+    const firstTab = ROLE_NAV_ITEMS[found.role]?.[0]?.id || '';
+    setActivePage(firstTab);
+    setStatusMessage('');
+  }
+
+  async function handleMarkNotificationRead(id) {
+    await markNotificationRead(id);
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, read_at: new Date().toISOString() } : n))
+    );
+  }
+
+  async function handleLogout() {
+    await logout();
+    setStatusMessage('Đã xác nhận đăng xuất (sẽ quay về màn hình Đăng nhập khi ghép API PB-06/PB-07).');
+  }
+
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col font-sans">
-      {/* Top Header */}
-      <header className="bg-slate-800/90 border-b border-slate-700/80 sticky top-0 z-50 backdrop-blur">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center space-x-3">
-            <span className="text-3xl">🍻</span>
-            <div>
-              <h1 className="text-lg font-bold text-amber-400 leading-tight">
-                Quản Lý Bếp Nhà Hàng Bia Hơi
-              </h1>
-              <p className="text-xs text-slate-400">
-                Đồ án Quản trị dự án CNTT • Nhóm 13 (Sprint 1)
-              </p>
-            </div>
-          </div>
-
-          {/* Health Status Badge */}
-          <div className="flex items-center space-x-3">
-            <div className="flex items-center space-x-2 bg-slate-900/80 px-3 py-1.5 rounded-full border border-slate-700 text-xs">
-              <span className={`h-2.5 w-2.5 rounded-full ${health?.status === 'healthy' ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'}`}></span>
-              <span className="font-medium">
-                {health?.status === 'healthy' ? `FastAPI + SQLite (WAL)` : 'Đang kết nối Backend...'}
-              </span>
-            </div>
-          </div>
+    <AppLayout
+      currentUser={currentUser}
+      activePage={activePage}
+      onSelectPage={setActivePage}
+      notifications={notifications}
+      onMarkNotificationRead={handleMarkNotificationRead}
+      onLogout={handleLogout}
+      backendHealthy={backendHealthy}
+      demoUsers={users}
+      onSwitchDemoUser={handleSwitchDemoUser}
+    >
+      {statusMessage && (
+        <div className="mb-5 rounded-xl bg-amber-50 border border-amber-300 px-4 py-3 text-sm text-amber-950 flex items-center justify-between gap-3 shadow-2xs">
+          <span className="font-medium">{statusMessage}</span>
+          <button
+            type="button"
+            onClick={() => setStatusMessage('')}
+            className="text-xs font-bold px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 shrink-0 cursor-pointer"
+          >
+            Đóng
+          </button>
         </div>
-      </header>
+      )}
 
-      {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        
-        {/* Sprint 1 Banner */}
-        <div className="bg-gradient-to-r from-amber-600/20 via-amber-500/10 to-transparent border-l-4 border-amber-500 bg-slate-800/60 p-5 rounded-r-xl">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      {/* Waiter: Thực đơn gọi món */}
+      {activePage === 'waiter_order' && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-2xs">
             <div>
-              <span className="inline-block px-2.5 py-0.5 rounded text-xs font-semibold bg-amber-500/20 text-amber-300 mb-2">
-                Sprint 1: Tuần Khởi Động & Nền Tảng (PB-01 → PB-05)
-              </span>
-              <h2 className="text-xl font-bold text-white">
-                Khung Dự Án Sẵn Sàng (Project Skeleton Initialized)
+              <h2 className="text-lg sm:text-xl font-extrabold text-stone-900">
+                Thực Đơn Gọi Món
               </h2>
-              <p className="text-sm text-slate-300 mt-1">
-                Backend FastAPI (SQLite WAL Mode) kết nối Frontend React 19 + Tailwind CSS.
+              <p className="text-sm text-stone-600 mt-0.5 tabular-nums">
+                {tables.length} bàn đang phục vụ • {menuItems.length} món ăn và đồ uống
               </p>
             </div>
-            <div className="flex flex-wrap gap-2 text-xs">
-              <span className="px-3 py-1 rounded-md bg-emerald-950 text-emerald-300 border border-emerald-800">
-                ✓ PB-01: Git & Setup
-              </span>
-              <span className="px-3 py-1 rounded-md bg-emerald-950 text-emerald-300 border border-emerald-800">
-                ✓ PB-02: DB Schema WAL
-              </span>
-              <span className="px-3 py-1 rounded-md bg-emerald-950 text-emerald-300 border border-emerald-800">
-                ✓ PB-03: Seed Data
-              </span>
-              <span className="px-3 py-1 rounded-md bg-slate-700 text-slate-300">
-                ⏳ PB-04: Polling
-              </span>
-              <span className="px-3 py-1 rounded-md bg-slate-700 text-slate-300">
-                ⏳ PB-05: Layout
-              </span>
-            </div>
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200">
+              Chọn món để tạo đơn cho bàn
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {menuItems.map((item) => (
+              <DishCard
+                key={item.id}
+                mode="menu"
+                dishName={item.name}
+                stationLabel={`${item.default_station_id} • ${item.station_name}`}
+                price={item.price}
+                isSoldOut={item.is_sold_out}
+                onSelect={() =>
+                  setStatusMessage(`Đã chọn món "${item.name}" — chức năng giỏ hàng & gửi đơn sẽ hoàn thiện tiếp.`)
+                }
+              />
+            ))}
           </div>
         </div>
+      )}
 
-        {/* Navigation Tabs */}
-        <div className="border-b border-slate-700">
-          <nav className="flex space-x-6">
-            <button
-              onClick={() => setActiveTab('overview')}
-              className={`pb-3 text-sm font-semibold border-b-2 transition ${
-                activeTab === 'overview'
-                  ? 'border-amber-400 text-amber-400'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
+      {/* Waiter: Món sẵn sàng cần bưng */}
+      {activePage === 'waiter_ready' && (
+        <div className="space-y-5">
+          <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-2xs">
+            <h2 className="text-lg sm:text-xl font-extrabold text-stone-900">
+              Món Sẵn Sàng Cần Bưng
+            </h2>
+            <p className="text-sm text-stone-600 mt-0.5">
+              Theo dõi các món bếp vừa hoàn thành để nhanh chóng mang ra phục vụ khách tại bàn.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <DishCard
+              mode="ticket"
+              tableNo="Bàn 01"
+              stationLabel="Trạm Nướng (ST01)"
+              dishName="Chân gà nướng muối ớt (Đĩa 6 chiếc)"
+              quantity={2}
+              note="Nướng kỹ, thêm muối ớt xanh"
+              status="ready"
+              elapsedText="Xong cách đây 1 phút"
             >
-              Tổng Quan & Trạm Bếp
-            </button>
-            <button
-              onClick={() => setActiveTab('menu')}
-              className={`pb-3 text-sm font-semibold border-b-2 transition ${
-                activeTab === 'menu'
-                  ? 'border-amber-400 text-amber-400'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Danh Mục Món Ăn ({menuItems.length})
-            </button>
-            <button
-              onClick={() => setActiveTab('roles')}
-              className={`pb-3 text-sm font-semibold border-b-2 transition ${
-                activeTab === 'roles'
-                  ? 'border-amber-400 text-amber-400'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Tài Khoản Phân Quyền ({users.length})
-            </button>
-            <button
-              onClick={() => setActiveTab('docs')}
-              className={`pb-3 text-sm font-semibold border-b-2 transition ${
-                activeTab === 'docs'
-                  ? 'border-amber-400 text-amber-400'
-                  : 'border-transparent text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Quy Trình & Hướng Dẫn Git
-            </button>
-          </nav>
+              <button
+                type="button"
+                onClick={() =>
+                  setConfirmAction({
+                    title: 'Xác nhận đã bưng món ra bàn',
+                    message: 'Xác nhận đã mang "Chân gà nướng muối ớt (×2)" ra Bàn 01?',
+                    confirmText: 'Đã bưng ra bàn',
+                    variant: 'success',
+                    onDone: 'Đã đánh dấu món hoàn tất phục vụ cho Bàn 01.',
+                  })
+                }
+                className="min-h-[48px] flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-xs cursor-pointer"
+              >
+                Đã bưng ra bàn
+              </button>
+            </DishCard>
+          </div>
         </div>
+      )}
 
-        {/* Tab 1: Overview & Stations */}
-        {activeTab === 'overview' && (
-          <div className="space-y-6">
-            <div>
-              <h3 className="text-lg font-semibold text-white mb-1">
-                Các Trạm Bếp Được Thiết Lập (Kitchen Stations)
-              </h3>
-              <p className="text-sm text-slate-400">
-                Đơn gọi món từ Waiter sẽ tự động tách về các trạm tương ứng theo định tuyến món.
-              </p>
-            </div>
+      {/* Bếp trưởng: Đơn gọi món chờ duyệt */}
+      {activePage === 'chef_pending' && (
+        <div className="space-y-5">
+          <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-2xs">
+            <h2 className="text-lg sm:text-xl font-extrabold text-stone-900">
+              Đơn Gọi Món Chờ Duyệt
+            </h2>
+            <p className="text-sm text-stone-600 mt-0.5">
+              Kiểm tra danh sách món từ nhân viên phục vụ và xác nhận để hệ thống tự động tách về từng trạm bếp.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <DishCard
+              mode="ticket"
+              tableNo="Bàn 03"
+              stationLabel="Đơn tổng chờ duyệt"
+              dishName="Bò xào cần tỏi"
+              quantity={1}
+              note="Ít dầu, nhiều tỏi"
+              status="awaiting_confirm"
+              elapsedText="Vừa gửi bởi Phạm Minh Tuấn"
+            >
+              <button
+                type="button"
+                onClick={() =>
+                  setConfirmAction({
+                    title: 'Xác nhận duyệt đơn gọi món',
+                    message: 'Xác nhận đơn Bàn 03 và tách các món xuống trạm chế biến?',
+                    confirmText: 'Xác nhận tách trạm',
+                    variant: 'primary',
+                    onDone: 'Đã duyệt đơn Bàn 03 và đẩy món về trạm chế biến.',
+                  })
+                }
+                className="min-h-[48px] flex-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-sm shadow-xs cursor-pointer"
+              >
+                Xác nhận tách trạm
+              </button>
+            </DishCard>
+          </div>
+        </div>
+      )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-              {stations.map(st => (
-                <div key={st.id} className="bg-slate-800/80 border border-slate-700/80 rounded-xl p-5 hover:border-amber-500/50 transition">
-                  <div className="flex items-center justify-between mb-3">
-                    <span className="text-xs font-mono font-bold bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded">
+      {/* Bếp trưởng: Sơ đồ trạm bếp */}
+      {activePage === 'chef_board' && (
+        <div className="space-y-5">
+          <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-2xs">
+            <h2 className="text-lg sm:text-xl font-extrabold text-stone-900">
+              Sơ Đồ Theo Dõi Các Trạm Bếp
+            </h2>
+            <p className="text-sm text-stone-600 mt-0.5">
+              Tổng quan {stations.length} trạm chế biến hiện có trong khu bếp để theo dõi tải và điều phối món.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {stations.map((st) => (
+              <div
+                key={st.id}
+                className="rounded-2xl bg-white border border-stone-200 p-5 shadow-2xs flex flex-col justify-between gap-3"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="text-xs font-mono font-bold px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 border border-amber-200">
                       {st.id}
                     </span>
-                    <span className="text-emerald-400 text-xs">● Hoạt động</span>
+                    <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                      Đang mở
+                    </span>
                   </div>
-                  <h4 className="text-base font-bold text-white mb-2">{st.name}</h4>
-                  <p className="text-xs text-slate-400 leading-relaxed">
+                  <h3 className="text-base font-bold text-stone-900">{st.name}</h3>
+                  <p className="text-xs sm:text-sm text-stone-600 mt-1.5 leading-relaxed">
                     {st.description}
                   </p>
                 </div>
-              ))}
-            </div>
-
-            {/* Quick 3 Roles Preview */}
-            <div className="mt-8 pt-6 border-t border-slate-800">
-              <h3 className="text-lg font-semibold text-white mb-4">
-                3 Màn Hình Theo Vai Trò (Chuẩn bị cho PB-05)
-              </h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="bg-slate-800/50 border border-slate-700/60 rounded-xl p-5">
-                  <div className="text-2xl mb-2">🧑‍🍳</div>
-                  <h4 className="font-bold text-white mb-1">Giao diện Phục Vụ (Waiter)</h4>
-                  <p className="text-xs text-slate-400 mb-3">
-                    Tạo Order theo bàn, chọn món, xem món hết hàng theo thời gian thực, nhận báo chuông khi món đã "Sẵn sàng" (Ready).
-                  </p>
-                  <span className="text-xs text-amber-400/90 font-medium">Vai trò: waiter</span>
-                </div>
-
-                <div className="bg-slate-800/50 border border-slate-700/60 rounded-xl p-5">
-                  <div className="text-2xl mb-2">👨‍💼</div>
-                  <h4 className="font-bold text-white mb-1">Giao diện Bếp Trưởng (Head Chef)</h4>
-                  <p className="text-xs text-slate-400 mb-3">
-                    Màn hình tổng quan, xác nhận Order từ Waiter, điều phối tải giữa các trạm, quản lý danh mục món & cảnh báo tồn kho.
-                  </p>
-                  <span className="text-xs text-amber-400/90 font-medium">Vai trò: head_chef</span>
-                </div>
-
-                <div className="bg-slate-800/50 border border-slate-700/60 rounded-xl p-5">
-                  <div className="text-2xl mb-2">🔥</div>
-                  <h4 className="font-bold text-white mb-1">Màn hình Trạm Bếp (Line Cook)</h4>
-                  <p className="text-xs text-slate-400 mb-3">
-                    Vé món theo thứ tự thời gian (FIFO), nút chuyển trạng thái "Đang nấu" → "Ra đồ", cảnh báo món quá giờ nấu (&gt; 10 phút).
-                  </p>
-                  <span className="text-xs text-amber-400/90 font-medium">Vai trò: line_cook</span>
+                <div className="pt-3 border-t border-stone-100 text-xs font-medium text-stone-500">
+                  Sẵn sàng nhận vé món
                 </div>
               </div>
-            </div>
+            ))}
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Tab 2: Menu Items */}
-        {activeTab === 'menu' && (
-          <div className="space-y-4">
-            <div className="flex justify-between items-center">
-              <h3 className="text-lg font-semibold text-white">Danh Mục Món Nhậu Bia Hơi Mẫu</h3>
-              <span className="text-xs text-slate-400">Nguồn: CSDL SQLite (bảng MenuItem & Station)</span>
-            </div>
-            <div className="bg-slate-800/70 border border-slate-700 rounded-xl overflow-hidden">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-900/60 text-slate-400 uppercase text-xs border-b border-slate-700">
-                  <tr>
-                    <th className="py-3 px-4">Mã</th>
-                    <th className="py-3 px-4">Tên món</th>
-                    <th className="py-3 px-4">Trạm mặc định</th>
-                    <th className="py-3 px-4 text-right">Đơn giá</th>
-                    <th className="py-3 px-4 text-center">Trạng thái</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-700/60">
-                  {menuItems.map(item => (
-                    <tr key={item.id} className="hover:bg-slate-750">
-                      <td className="py-3 px-4 font-mono text-slate-400">#{item.id}</td>
-                      <td className="py-3 px-4 font-medium text-white">{item.name}</td>
-                      <td className="py-3 px-4">
-                        <span className="text-xs px-2 py-0.5 rounded bg-slate-700 text-amber-300 font-mono">
-                          {item.default_station_id} - {item.station_name}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono text-slate-200">
-                        {item.price.toLocaleString('vi-VN')} đ
-                      </td>
-                      <td className="py-3 px-4 text-center">
-                        <span className={`text-xs px-2 py-0.5 rounded font-medium ${
-                          item.is_sold_out 
-                            ? 'bg-rose-900/60 text-rose-300 border border-rose-700' 
-                            : 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                        }`}>
-                          {item.is_sold_out ? 'Hết hàng' : 'Còn hàng'}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+      {/* Đầu bếp trạm: Bảng chế biến KDS */}
+      {activePage === 'cook_kds' && (
+        <div className="space-y-5">
+          <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-2xs">
+            <h2 className="text-lg sm:text-xl font-extrabold text-stone-900">
+              Màn Hình Bếp — {currentUser.station_name || currentUser.station_id}
+            </h2>
+            <p className="text-sm text-stone-600 mt-0.5">
+              Các món được xếp theo thứ tự gửi từ sớm đến muộn (vào trước làm trước).
+            </p>
           </div>
-        )}
 
-        {/* Tab 3: Users */}
-        {activeTab === 'roles' && (
-          <div className="space-y-4">
-            <h3 className="text-lg font-semibold text-white">Tài Khoản Đăng Nhập Mẫu (Seed Data PB-03)</h3>
-            <p className="text-sm text-slate-400">Mật khẩu mặc định cho toàn bộ tài khoản thử nghiệm: <code className="bg-slate-800 px-2 py-0.5 rounded text-amber-400 font-mono">123456</code></p>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {users.map(u => (
-                <div key={u.id} className="bg-slate-800/80 border border-slate-700 rounded-xl p-4">
-                  <div className="flex justify-between items-start mb-2">
-                    <span className="text-xs font-mono bg-slate-700 px-2 py-0.5 rounded text-slate-300">
-                      @{u.username}
-                    </span>
-                    <span className="text-xs px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-medium">
-                      {u.role}
-                    </span>
-                  </div>
-                  <h4 className="font-bold text-white text-base mb-1">{u.full_name}</h4>
-                  <p className="text-xs text-slate-400">
-                    Trạm phụ trách: <span className="text-slate-200">{u.station_name || 'Toàn hệ thống'}</span>
-                  </p>
-                </div>
-              ))}
-            </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <DishCard
+              mode="ticket"
+              tableNo="Bàn 02"
+              stationLabel={currentUser.station_id || 'ST01'}
+              dishName="Dải lợn nướng than hoa"
+              quantity={1}
+              status="pending"
+              elapsedText="Chờ 2 phút"
+            >
+              <button
+                type="button"
+                onClick={() => setStatusMessage('Đã bấm Nhận món "Dải lợn nướng than hoa" cho Bàn 02.')}
+                className="min-h-[48px] flex-1 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-sm shadow-xs cursor-pointer"
+              >
+                Nhận món
+              </button>
+            </DishCard>
+
+            <DishCard
+              mode="ticket"
+              tableNo="Bàn 04"
+              stationLabel={currentUser.station_id || 'ST01'}
+              dishName="Chân gà nướng muối ớt (Đĩa 6 chiếc)"
+              quantity={2}
+              note="Làm cháy cạnh"
+              status="cooking"
+              elapsedText="Đang nấu 04:15 / 10:00"
+            >
+              <button
+                type="button"
+                onClick={() => setStatusMessage('Đã báo Hoàn thành món "Chân gà nướng muối ớt" cho Bàn 04.')}
+                className="min-h-[48px] flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-xs cursor-pointer"
+              >
+                Hoàn thành
+              </button>
+            </DishCard>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Tab 4: Git Workflow & Docs */}
-        {activeTab === 'docs' && (
-          <div className="bg-slate-800/70 border border-slate-700 rounded-xl p-6 space-y-6">
-            <h3 className="text-lg font-bold text-amber-400">Quy Ước Nhánh & Commit Nhóm 13 (PB-01)</h3>
-            
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-sm">
-              <div className="space-y-2">
-                <h4 className="font-semibold text-white">1. Cấu Trúc Nhánh Git</h4>
-                <ul className="list-disc list-inside space-y-1.5 text-slate-300 text-xs">
-                  <li><code className="text-amber-300 font-mono">main</code>: Nhánh sản phẩm ổn định, dùng để báo cáo và demo nghiệm thu với thầy.</li>
-                  <li><code className="text-amber-300 font-mono">develop</code>: Nhánh tích hợp chính của nhóm, toàn bộ tính năng gộp vào đây trước.</li>
-                  <li><code className="text-amber-300 font-mono">feature/pb-xx-...</code>: Nhánh làm việc độc lập của từng bạn.</li>
-                </ul>
-              </div>
-
-              <div className="space-y-2">
-                <h4 className="font-semibold text-white">2. Quy Ước Đặt Tên Commit</h4>
-                <ul className="list-disc list-inside space-y-1.5 text-slate-300 text-xs">
-                  <li><code className="text-emerald-400 font-mono">PB-01: Cấu hình khung dự án backend và frontend</code></li>
-                  <li><code className="text-emerald-400 font-mono">PB-04: Thêm API polling thông báo món sẵn sàng</code></li>
-                  <li><code className="text-emerald-400 font-mono">PB-05: Hoàn thiện layout thanh điều hướng cho Waiter</code></li>
-                </ul>
-              </div>
-            </div>
-
-            <div className="pt-4 border-t border-slate-700">
-              <h4 className="font-semibold text-white mb-2 text-sm">Lệnh Chạy Nhanh Cho Cả Nhóm:</h4>
-              <div className="bg-slate-950 p-4 rounded-lg font-mono text-xs text-slate-300 space-y-2 overflow-x-auto">
-                <p className="text-slate-400"># 1. Chạy Backend (cửa sổ terminal 1):</p>
-                <p className="text-amber-300">cd backend; .\venv\Scripts\uvicorn main:app --reload --port 8000</p>
-                <p className="text-slate-400 mt-2"># 2. Chạy Frontend (cửa sổ terminal 2):</p>
-                <p className="text-amber-300">cd frontend; npm run dev</p>
-              </div>
-            </div>
-          </div>
-        )}
-
-      </main>
-
-      {/* Footer */}
-      <footer className="border-t border-slate-800 bg-slate-900/90 py-4 text-center text-xs text-slate-500">
-        Đồ án Quản trị dự án CNTT • Nhóm 13 • Quản lý bếp nhà hàng bia hơi • Đại học Bách Khoa Hà Nội
-      </footer>
-    </div>
+      <ConfirmModal
+        open={Boolean(confirmAction)}
+        title={confirmAction?.title}
+        message={confirmAction?.message}
+        confirmText={confirmAction?.confirmText}
+        variant={confirmAction?.variant || 'primary'}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => {
+          const doneMsg = confirmAction?.onDone || 'Đã xác nhận thao tác.';
+          setConfirmAction(null);
+          setStatusMessage(doneMsg);
+        }}
+      />
+    </AppLayout>
   );
 }
