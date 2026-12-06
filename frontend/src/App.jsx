@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import AppLayout from './components/AppLayout';
-import DishCard from './components/DishCard';
-import ConfirmModal from './components/ConfirmModal';
 import LoginScreen from './components/LoginScreen';
 import WaiterOrderScreen from './components/WaiterOrderScreen';
+import WaiterReadyScreen from './components/WaiterReadyScreen';
 import HeadChefPendingScreen from './components/HeadChefPendingScreen';
+import ChefStationOverviewScreen from './components/ChefStationOverviewScreen';
+import LineCookKdsScreen from './components/LineCookKdsScreen';
 import {
   getDefaultPageForRole,
   getHashForPage,
@@ -37,7 +38,6 @@ export default function App() {
   const [menuItems, setMenuItems] = useState([]);
   const [notifications, setNotifications] = useState([]);
 
-  const [confirmAction, setConfirmAction] = useState(null);
   const [statusMessage, setStatusMessage] = useState('');
   const lastMenuNotifIdRef = useRef(null);
 
@@ -50,7 +50,6 @@ export default function App() {
     setCurrentUser(null);
     setActivePage('');
     setNotifications([]);
-    setConfirmAction(null);
     setStatusMessage('');
     lastMenuNotifIdRef.current = null;
     if (window.location.hash !== '#/login') {
@@ -286,46 +285,12 @@ export default function App() {
         />
       )}
 
-      {/* Waiter: Món sẵn sàng cần bưng */}
+      {/* Waiter: Món sẵn sàng cần bưng (PB-18 / MH-W2) */}
       {activePage === 'waiter_ready' && (
-        <div className="space-y-5">
-          <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-2xs">
-            <h2 className="text-lg sm:text-xl font-extrabold text-stone-900">
-              Món Sẵn Sàng Cần Bưng
-            </h2>
-            <p className="text-sm text-stone-600 mt-0.5">
-              Theo dõi các món bếp vừa hoàn thành để nhanh chóng mang ra phục vụ khách tại bàn.
-            </p>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <DishCard
-              mode="ticket"
-              tableNo="Bàn 01"
-              stationLabel="Trạm Nướng (ST01)"
-              dishName="Chân gà nướng muối ớt (Đĩa 6 chiếc)"
-              quantity={2}
-              note="Nướng kỹ, thêm muối ớt xanh"
-              status="ready"
-              elapsedText="Xong cách đây 1 phút"
-            >
-              <button
-                type="button"
-                onClick={() =>
-                  setConfirmAction({
-                    title: 'Xác nhận đã bưng món ra bàn',
-                    message: 'Xác nhận đã mang "Chân gà nướng muối ớt (×2)" ra Bàn 01?',
-                    confirmText: 'Đã bưng ra bàn',
-                    variant: 'success',
-                    onDone: 'Đã đánh dấu món hoàn tất phục vụ cho Bàn 01.',
-                  })
-                }
-                className="min-h-[48px] flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-xs cursor-pointer"
-              >
-                Đã bưng ra bàn
-              </button>
-            </DishCard>
-          </div>
-        </div>
+        <WaiterReadyScreen
+          onStatusMessage={setStatusMessage}
+          onAuthExpired={forceToLogin}
+        />
       )}
 
       {/* Bếp trưởng: Đơn gọi món chờ duyệt (PB-12 / MH-B1) */}
@@ -339,113 +304,23 @@ export default function App() {
         />
       )}
 
-      {/* Bếp trưởng: Sơ đồ trạm bếp */}
+      {/* Bếp trưởng: Sơ đồ trạm bếp (PB-16 / MH-B2) */}
       {activePage === 'chef_board' && (
-        <div className="space-y-5">
-          <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-2xs">
-            <h2 className="text-lg sm:text-xl font-extrabold text-stone-900">
-              Sơ Đồ Theo Dõi Các Trạm Bếp
-            </h2>
-            <p className="text-sm text-stone-600 mt-0.5">
-              Tổng quan {stations.length} trạm chế biến hiện có trong khu bếp để theo dõi tải và điều phối món.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {stations.map((st) => (
-              <div
-                key={st.id}
-                className="rounded-2xl bg-white border border-stone-200 p-5 shadow-2xs flex flex-col justify-between gap-3"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-xs font-mono font-bold px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 border border-amber-200">
-                      {st.id}
-                    </span>
-                    <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                      Đang mở
-                    </span>
-                  </div>
-                  <h3 className="text-base font-bold text-stone-900">{st.name}</h3>
-                  <p className="text-xs sm:text-sm text-stone-600 mt-1.5 leading-relaxed">
-                    {st.description}
-                  </p>
-                </div>
-                <div className="pt-3 border-t border-stone-100 text-xs font-medium text-stone-500">
-                  Sẵn sàng nhận vé món
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+        <ChefStationOverviewScreen
+          stations={stations}
+          onAuthExpired={forceToLogin}
+        />
       )}
 
-      {/* Đầu bếp trạm: Bảng chế biến KDS */}
+      {/* Đầu bếp trạm: Bảng chế biến KDS (PB-15, PB-16, PB-17 / MH-K1) */}
       {activePage === 'cook_kds' && (
-        <div className="space-y-5">
-          <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-2xs">
-            <h2 className="text-lg sm:text-xl font-extrabold text-stone-900">
-              Màn Hình Bếp — {currentUser.station_name || currentUser.station_id}
-            </h2>
-            <p className="text-sm text-stone-600 mt-0.5">
-              Các món được xếp theo thứ tự gửi từ sớm đến muộn (vào trước làm trước).
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <DishCard
-              mode="ticket"
-              tableNo="Bàn 02"
-              stationLabel={currentUser.station_id || 'ST01'}
-              dishName="Dải lợn nướng than hoa"
-              quantity={1}
-              status="pending"
-              elapsedText="Chờ 2 phút"
-            >
-              <button
-                type="button"
-                onClick={() => setStatusMessage('Đã bấm Nhận món "Dải lợn nướng than hoa" cho Bàn 02.')}
-                className="min-h-[48px] flex-1 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-sm shadow-xs cursor-pointer"
-              >
-                Nhận món
-              </button>
-            </DishCard>
-
-            <DishCard
-              mode="ticket"
-              tableNo="Bàn 04"
-              stationLabel={currentUser.station_id || 'ST01'}
-              dishName="Chân gà nướng muối ớt (Đĩa 6 chiếc)"
-              quantity={2}
-              note="Làm cháy cạnh"
-              status="cooking"
-              elapsedText="Đang nấu 04:15 / 10:00"
-            >
-              <button
-                type="button"
-                onClick={() => setStatusMessage('Đã báo Hoàn thành món "Chân gà nướng muối ớt" cho Bàn 04.')}
-                className="min-h-[48px] flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-xs cursor-pointer"
-              >
-                Hoàn thành
-              </button>
-            </DishCard>
-          </div>
-        </div>
+        <LineCookKdsScreen
+          stationId={currentUser.station_id}
+          stationName={currentUser.station_name}
+          onStatusMessage={setStatusMessage}
+          onAuthExpired={forceToLogin}
+        />
       )}
-
-      <ConfirmModal
-        open={Boolean(confirmAction)}
-        title={confirmAction?.title}
-        message={confirmAction?.message}
-        confirmText={confirmAction?.confirmText}
-        variant={confirmAction?.variant || 'primary'}
-        onCancel={() => setConfirmAction(null)}
-        onConfirm={() => {
-          const doneMsg = confirmAction?.onDone || 'Đã xác nhận thao tác.';
-          setConfirmAction(null);
-          setStatusMessage(doneMsg);
-        }}
-      />
     </AppLayout>
   );
 }

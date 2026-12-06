@@ -1,17 +1,11 @@
 /**
  * Tầng dịch vụ API chuẩn hóa theo Hợp đồng API Sprint 1 (docs/API_Contract_Sprint1.md).
- *
- * Cơ chế hoạt động:
- * - Các API đã hoàn thiện trên Backend (Auth, Notifications, Menu, Stations, Tables, Health)
- *   gọi thẳng tới máy chủ FastAPI qua `/api/...`.
- * - Các API Order & KDS đang chờ triển khai ở chặng sau dùng fallback mock tạm thời
- *   khi endpoint trả HTTP 404.
- * - Mọi lỗi nghiệp vụ thật từ Backend (400, 401, 403, 409, 422) đều được giữ nguyên.
+ * Mọi endpoint Sprint 1 (Auth, Notifications, Menu, Orders, Kitchen & Serving)
+ * đều kết nối trực tiếp tới máy chủ FastAPI qua `/api/...`.
  */
 
 const TOKEN_KEY = 'kbh_auth_token';
 const USER_KEY = 'kbh_auth_user';
-const FORCE_MOCK = import.meta.env.VITE_FORCE_MOCK === 'true';
 
 export class ApiError extends Error {
   constructor(message, status, data = null) {
@@ -75,23 +69,6 @@ async function request(path, options = {}) {
   }
 
   return data;
-}
-
-/**
- * Gọi endpoint thật; chỉ fallback sang mockFn nếu endpoint chưa tồn tại trên server (HTTP 404).
- */
-async function requestWithMockFallback(path, options, mockFn) {
-  if (FORCE_MOCK) {
-    return mockFn();
-  }
-  try {
-    return await request(path, options);
-  } catch (err) {
-    if (err instanceof ApiError && err.status === 404 && typeof mockFn === 'function') {
-      return mockFn();
-    }
-    throw err;
-  }
 }
 
 // ============================================================================
@@ -193,18 +170,20 @@ export function confirmOrder(orderId) {
   });
 }
 
+// ============================================================================
+// Tiến độ chế biến tại trạm & Bưng món (PB-15..PB-18 - KitchenController thật)
+// ============================================================================
 export function getStationItems(stationId) {
-  return requestWithMockFallback(`/api/stations/${stationId}/items`, {}, () => []);
+  return request(`/api/stations/${encodeURIComponent(stationId)}/items`);
 }
 
 export function getReadyItems() {
-  return requestWithMockFallback('/api/order-items/ready', {}, () => []);
+  return request('/api/order-items/ready');
 }
 
 export function changeItemStatus(itemId, status) {
-  return requestWithMockFallback(
-    `/api/order-items/${itemId}/status`,
-    { method: 'PUT', body: JSON.stringify({ status }) },
-    () => ({ id: itemId, status, isMock: true })
-  );
+  return request(`/api/order-items/${itemId}/status`, {
+    method: 'PUT',
+    body: JSON.stringify({ status }),
+  });
 }
