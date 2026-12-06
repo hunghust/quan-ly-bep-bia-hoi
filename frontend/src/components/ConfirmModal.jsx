@@ -20,6 +20,7 @@ export default function ConfirmModal({
   loading = false,
   onConfirm,
   onCancel,
+  children,
 }) {
   if (!open) return null;
 
@@ -37,9 +38,12 @@ export default function ConfirmModal({
           <h3 id="confirm-modal-title" className="text-lg font-bold text-stone-900">
             {title}
           </h3>
-          <p className="mt-2 text-sm sm:text-base text-stone-600 leading-relaxed">
-            {message}
-          </p>
+          {message && (
+            <p className="mt-2 text-sm sm:text-base text-stone-600 leading-relaxed">
+              {message}
+            </p>
+          )}
+          {children && <div className="mt-3">{children}</div>}
         </div>
 
         <div className="px-6 py-4 bg-stone-50 border-t border-stone-200 flex flex-col-reverse sm:flex-row sm:justify-end gap-3">
