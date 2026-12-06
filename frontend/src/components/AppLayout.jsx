@@ -14,6 +14,7 @@ export default function AppLayout({
   onSelectPage,
   notifications = [],
   onMarkNotificationRead,
+  onMarkAllNotificationRead,
   onLogout,
   backendHealthy = false,
   demoUsers = [],
@@ -71,6 +72,7 @@ export default function AppLayout({
             <NotificationBell
               notifications={notifications}
               onMarkRead={onMarkNotificationRead}
+              onMarkAllRead={onMarkAllNotificationRead}
             />
 
             <button

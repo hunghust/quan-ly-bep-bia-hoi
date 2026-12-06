@@ -2,10 +2,11 @@
  * Tầng dịch vụ API chuẩn hóa theo Hợp đồng API Sprint 1 (docs/API_Contract_Sprint1.md).
  *
  * Cơ chế hoạt động:
- * - Luôn ưu tiên gọi Backend thật tại `/api/...`.
- * - Chỉ tự động chuyển sang dữ liệu giả lập (mock) khi endpoint Backend trả về 404
- *   (tức chức năng Backend đó đang được thành viên khác phát triển) hoặc khi bật FORCE_MOCK.
- * - Mọi lỗi nghiệp vụ thật từ Backend (400, 401, 403, 409, 422) đều được giữ nguyên để UI hiển thị.
+ * - Các API đã hoàn thiện trên Backend (Auth, Notifications, Menu, Stations, Tables, Health)
+ *   gọi thẳng tới máy chủ FastAPI qua `/api/...`.
+ * - Các API Order & KDS đang chờ triển khai ở chặng sau dùng fallback mock tạm thời
+ *   khi endpoint trả HTTP 404.
+ * - Mọi lỗi nghiệp vụ thật từ Backend (400, 401, 403, 409, 422) đều được giữ nguyên.
  */
 
 const TOKEN_KEY = 'kbh_auth_token';
@@ -52,10 +53,15 @@ async function request(path, options = {}) {
     ...(options.headers || {}),
   };
 
-  const response = await fetch(path, {
-    ...options,
-    headers,
-  });
+  let response;
+  try {
+    response = await fetch(path, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new ApiError('Không thể kết nối tới máy chủ Backend. Vui lòng kiểm tra server.', 0);
+  }
 
   let data = null;
   const contentType = response.headers.get('content-type') || '';
@@ -89,42 +95,7 @@ async function requestWithMockFallback(path, options, mockFn) {
 }
 
 // ============================================================================
-// Dữ liệu mock tạm thời khớp Hợp đồng API Sprint 1 (cho các endpoint chưa xong)
-// ============================================================================
-let mockState = {
-  notifications: [
-    {
-      id: 1,
-      target_role: 'head_chef',
-      target_station_id: null,
-      type: 'order_new',
-      payload: JSON.stringify({ table_no: 'Bàn 03', message: 'Bàn 03 vừa gửi order mới (3 món)' }),
-      created_at: new Date(Date.now() - 120000).toISOString(),
-      read_at: null,
-    },
-    {
-      id: 2,
-      target_role: 'waiter',
-      target_station_id: null,
-      type: 'item_ready',
-      payload: JSON.stringify({ table_no: 'Bàn 01', dish_name: 'Chân gà nướng muối ớt', quantity: 2 }),
-      created_at: new Date(Date.now() - 45000).toISOString(),
-      read_at: null,
-    },
-    {
-      id: 3,
-      target_role: 'line_cook',
-      target_station_id: 'ST01',
-      type: 'item_new',
-      payload: JSON.stringify({ table_no: 'Bàn 05', dish_name: 'Dải lợn nướng than hoa', quantity: 1 }),
-      created_at: new Date(Date.now() - 30000).toISOString(),
-      read_at: null,
-    },
-  ],
-};
-
-// ============================================================================
-// Các API Nền tảng đã chạy thật trên Backend
+// Các API Nền tảng (PB-01..PB-03, PB-09)
 // ============================================================================
 export const getHealth = () => request('/api/health');
 export const getStations = () => request('/api/stations');
@@ -133,28 +104,17 @@ export const getMenuItems = () => request('/api/menu-items');
 export const getUsers = () => request('/api/users');
 
 // ============================================================================
-// Thông báo (PB-04) - đọc thật từ /api/notifications, bổ sung mock khi DB trống để preview
+// Thông báo thời gian thực qua Polling (PB-04 - NotificationService thật)
 // ============================================================================
-export async function getNotifications({ role, stationId, sinceId } = {}) {
+export function getNotifications({ role, stationId, userId, sinceId, unreadOnly } = {}) {
   const params = new URLSearchParams();
   if (role) params.set('role', role);
   if (stationId) params.set('station_id', stationId);
-  if (sinceId) params.set('since_id', String(sinceId));
+  if (userId != null) params.set('user_id', String(userId));
+  if (sinceId != null) params.set('since_id', String(sinceId));
+  if (unreadOnly) params.set('unread_only', 'true');
 
-  try {
-    const rows = await request(`/api/notifications?${params.toString()}`);
-    if (Array.isArray(rows) && rows.length > 0) {
-      return rows;
-    }
-    // Khi bảng Notification chưa có sự kiện thực tế nào, lọc từ mock preview cho PB-05
-    return mockState.notifications.filter((n) => {
-      const matchRole = !role || !n.target_role || n.target_role === role;
-      const matchStation = !stationId || !n.target_station_id || n.target_station_id === stationId;
-      return matchRole && matchStation;
-    });
-  } catch {
-    return [];
-  }
+  return request(`/api/notifications?${params.toString()}`);
 }
 
 export function markNotificationRead(notificationId, { role, stationId, userId } = {}) {
@@ -163,46 +123,31 @@ export function markNotificationRead(notificationId, { role, stationId, userId }
   if (stationId) params.set('station_id', stationId);
   if (userId != null) params.set('user_id', String(userId));
   const qs = params.toString();
-  const path = `/api/notifications/${notificationId}/read${qs ? `?${qs}` : ''}`;
 
-  return requestWithMockFallback(
-    path,
-    { method: 'PATCH' },
-    () => {
-      const now = new Date().toISOString();
-      mockState.notifications = mockState.notifications.map((n) =>
-        n.id === notificationId ? { ...n, read_at: now } : n
-      );
-      return { id: notificationId, read_at: now };
-    }
-  );
+  return request(`/api/notifications/${notificationId}/read${qs ? `?${qs}` : ''}`, {
+    method: 'PATCH',
+  });
+}
+
+export function markAllNotificationsRead({ role, stationId, userId } = {}) {
+  const params = new URLSearchParams();
+  if (role) params.set('role', role);
+  if (stationId) params.set('station_id', stationId);
+  if (userId != null) params.set('user_id', String(userId));
+
+  return request(`/api/notifications/read-all?${params.toString()}`, {
+    method: 'PATCH',
+  });
 }
 
 // ============================================================================
-// Xác thực (PB-06, PB-08)
+// Xác thực & Phiên làm việc (PB-06, PB-07, PB-08 - AuthController thật)
 // ============================================================================
 export async function login(username, password) {
-  const res = await requestWithMockFallback(
-    '/api/auth/login',
-    {
-      method: 'POST',
-      body: JSON.stringify({ username, password }),
-    },
-    async () => {
-      const users = await getUsers();
-      const matched = users.find((u) => u.username === username);
-      if (!matched || password !== '123456') {
-        throw new ApiError('Tên đăng nhập hoặc mật khẩu không chính xác.', 401);
-      }
-      return {
-        access_token: `mock-token-${matched.username}`,
-        token_type: 'bearer',
-        expires_in: 28800,
-        user: matched,
-        isMock: true,
-      };
-    }
-  );
+  const res = await request('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  });
 
   const token = res?.access_token || res?.token;
   if (token && res?.user) {
@@ -216,12 +161,13 @@ export function getMe() {
 }
 
 export async function logout() {
+  const token = getStoredToken();
   try {
-    return await requestWithMockFallback(
-      '/api/auth/logout',
-      { method: 'POST' },
-      () => ({ message: 'Đã đăng xuất (mock).' })
-    );
+    if (token) {
+      await request('/api/auth/logout', { method: 'POST' });
+    }
+  } catch {
+    // Dù token đã hết hạn (401) hoặc mất mạng vẫn dọn sạch phiên cục bộ
   } finally {
     clearSession();
   }
@@ -272,4 +218,3 @@ export function changeItemStatus(itemId, status) {
     () => ({ id: itemId, status, isMock: true })
   );
 }
-
