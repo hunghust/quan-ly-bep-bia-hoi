@@ -27,6 +27,8 @@ export function formatOrderClock(value) {
   });
 }
 
+export const DEFAULT_COOKING_LIMIT_SECONDS = 10 * 60;
+
 export function formatElapsedSince(value, nowMs = Date.now()) {
   const date = parseServerTimestamp(value);
   if (!date) return 'Vừa gửi';
@@ -40,5 +42,46 @@ export function formatElapsedSince(value, nowMs = Date.now()) {
   const hours = Math.floor(diffMin / 60);
   const mins = diffMin % 60;
   return mins > 0 ? `Chờ ${hours}g ${mins}p` : `Chờ ${hours} giờ`;
+}
+
+function formatMmSs(totalSeconds) {
+  const abs = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(abs / 60);
+  const secs = abs % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function getCookingCountdownInfo(
+  startedAt,
+  nowMs = Date.now(),
+  limitSeconds = DEFAULT_COOKING_LIMIT_SECONDS
+) {
+  const started = parseServerTimestamp(startedAt);
+  if (!started) {
+    return {
+      elapsedSec: 0,
+      remainingSec: limitSeconds,
+      isOverdue: false,
+      label: `Đang nấu • Còn ${formatMmSs(limitSeconds)} / 10:00`,
+    };
+  }
+
+  const elapsedSec = Math.max(0, Math.floor((nowMs - started.getTime()) / 1000));
+  const remainingSec = limitSeconds - elapsedSec;
+  if (remainingSec >= 0) {
+    return {
+      elapsedSec,
+      remainingSec,
+      isOverdue: false,
+      label: `Đang nấu • Còn ${formatMmSs(remainingSec)} / 10:00`,
+    };
+  }
+
+  return {
+    elapsedSec,
+    remainingSec,
+    isOverdue: true,
+    label: `Quá giờ +${formatMmSs(-remainingSec)} (hạn 10:00)`,
+  };
 }
 
