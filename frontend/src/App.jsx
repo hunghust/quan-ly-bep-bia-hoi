@@ -1,105 +1,249 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import AppLayout from './components/AppLayout';
 import DishCard from './components/DishCard';
 import ConfirmModal from './components/ConfirmModal';
-import { ROLE_NAV_ITEMS } from './constants/navigation';
+import LoginScreen from './components/LoginScreen';
 import {
+  getDefaultPageForRole,
+  getHashForPage,
+  getPageByHash,
+} from './constants/navigation';
+import {
+  clearSession,
   getHealth,
+  getMe,
   getMenuItems,
   getNotifications,
   getStations,
+  getStoredToken,
   getTables,
-  getUsers,
   logout,
+  markAllNotificationsRead,
   markNotificationRead,
 } from './services/api';
 
-const FALLBACK_USER = {
-  id: 6,
-  username: 'waiter_01',
-  full_name: 'Phạm Minh Tuấn (Phục Vụ)',
-  role: 'waiter',
-  station_id: null,
-  station_name: null,
-};
+const POLL_INTERVAL_MS = 2500;
 
 export default function App() {
   const [backendHealthy, setBackendHealthy] = useState(false);
-  const [users, setUsers] = useState([]);
+  const [authChecking, setAuthChecking] = useState(() => Boolean(getStoredToken()));
+  const [currentUser, setCurrentUser] = useState(null);
+  const [activePage, setActivePage] = useState('');
+
   const [stations, setStations] = useState([]);
   const [tables, setTables] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
   const [notifications, setNotifications] = useState([]);
 
-  const [currentUser, setCurrentUser] = useState(FALLBACK_USER);
-  const [activePage, setActivePage] = useState(ROLE_NAV_ITEMS.waiter[0].id);
-
   const [confirmAction, setConfirmAction] = useState(null);
   const [statusMessage, setStatusMessage] = useState('');
 
-  // Nạp dữ liệu nền tảng (PB-03) từ Backend
+  const forceToLogin = useCallback((clearLocal = true) => {
+    if (clearLocal) clearSession();
+    setCurrentUser(null);
+    setActivePage('');
+    setNotifications([]);
+    setConfirmAction(null);
+    setStatusMessage('');
+    if (window.location.hash !== '#/login') {
+      window.history.replaceState(null, '', '#/login');
+    }
+  }, []);
+
+  // Kiểm tra kết nối máy chủ & khôi phục phiên đăng nhập hợp lệ qua GET /api/auth/me (PB-07)
   useEffect(() => {
     getHealth()
       .then((h) => setBackendHealthy(h?.status === 'healthy'))
       .catch(() => setBackendHealthy(false));
 
-    getUsers()
-      .then((list) => {
-        if (Array.isArray(list) && list.length > 0) {
-          setUsers(list);
-          const defaultWaiter = list.find((u) => u.role === 'waiter') || list[0];
-          setCurrentUser(defaultWaiter);
-          setActivePage(ROLE_NAV_ITEMS[defaultWaiter.role][0].id);
+    const token = getStoredToken();
+    if (!token) {
+      if (window.location.hash !== '#/login') {
+        window.history.replaceState(null, '', '#/login');
+      }
+      return;
+    }
+
+    getMe()
+      .then((user) => {
+        setCurrentUser(user);
+        const restoredPage =
+          getPageByHash(user.role, window.location.hash) || getDefaultPageForRole(user.role);
+        setActivePage(restoredPage);
+        const targetHash = getHashForPage(user.role, restoredPage);
+        if (window.location.hash !== targetHash) {
+          window.history.replaceState(null, '', targetHash);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        forceToLogin(true);
+      })
+      .finally(() => {
+        setAuthChecking(false);
+      });
+  }, [forceToLogin]);
 
+  // Chặn bấm nút Back / đổi hash / BFCache quay lại trang cần đăng nhập sau khi đăng xuất (PB-08, R10)
+  useEffect(() => {
+    function enforceRouteGuard() {
+      const hasToken = Boolean(getStoredToken());
+      if (!hasToken || !currentUser) {
+        forceToLogin(!hasToken);
+        return;
+      }
+      const matchedPage = getPageByHash(currentUser.role, window.location.hash);
+      if (matchedPage) {
+        setActivePage(matchedPage);
+      } else {
+        const defaultPage = getDefaultPageForRole(currentUser.role);
+        setActivePage(defaultPage);
+        window.history.replaceState(null, '', getHashForPage(currentUser.role, defaultPage));
+      }
+    }
+
+    function handlePageShow(event) {
+      if (event.persisted || !getStoredToken()) {
+        enforceRouteGuard();
+      }
+    }
+
+    function handleStorage(event) {
+      if (event.key === 'kbh_auth_token' && !event.newValue) {
+        forceToLogin(false);
+      }
+    }
+
+    window.addEventListener('hashchange', enforceRouteGuard);
+    window.addEventListener('popstate', enforceRouteGuard);
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('hashchange', enforceRouteGuard);
+      window.removeEventListener('popstate', enforceRouteGuard);
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, [currentUser, forceToLogin]);
+
+  // Nạp danh mục nền tảng sau khi đăng nhập thành công
+  useEffect(() => {
+    if (!currentUser) return;
     getStations().then(setStations).catch(() => {});
     getTables().then(setTables).catch(() => {});
     getMenuItems().then(setMenuItems).catch(() => {});
-  }, []);
-
-  // Nạp thông báo theo vai trò/trạm hiện tại (PB-04 / PB-05)
-  useEffect(() => {
-    if (!currentUser) return;
-    getNotifications({
-      role: currentUser.role,
-      stationId: currentUser.station_id,
-    }).then(setNotifications);
   }, [currentUser]);
 
-  function handleSwitchDemoUser(username) {
-    const found = users.find((u) => u.username === username);
-    if (!found) return;
-    setCurrentUser(found);
-    const firstTab = ROLE_NAV_ITEMS[found.role]?.[0]?.id || '';
-    setActivePage(firstTab);
+  // Polling thông báo thật mỗi 2.5 giây (PB-04, R11)
+  useEffect(() => {
+    if (!currentUser) return undefined;
+    let cancelled = false;
+
+    async function fetchLatestNotifications() {
+      try {
+        const rows = await getNotifications({
+          role: currentUser.role,
+          stationId: currentUser.station_id,
+          userId: currentUser.id,
+        });
+        if (!cancelled && Array.isArray(rows)) {
+          setNotifications(rows);
+        }
+      } catch {
+        // Bỏ qua lỗi mạng tạm thời; lần polling tiếp theo tự kết nối lại (NFR-07)
+      }
+    }
+
+    fetchLatestNotifications();
+    const timerId = window.setInterval(fetchLatestNotifications, POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timerId);
+    };
+  }, [currentUser]);
+
+  function handleLoginSuccess(loginResponse) {
+    const user = loginResponse?.user;
+    if (!user) return;
+    setCurrentUser(user);
+    setBackendHealthy(true);
+    const homePage = getDefaultPageForRole(user.role);
+    setActivePage(homePage);
     setStatusMessage('');
+    window.history.replaceState(null, '', getHashForPage(user.role, homePage));
   }
 
-  async function handleMarkNotificationRead(id) {
-    await markNotificationRead(id);
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, read_at: new Date().toISOString() } : n))
-    );
+  function handleSelectPage(pageId) {
+    if (!currentUser) return;
+    setActivePage(pageId);
+    const nextHash = getHashForPage(currentUser.role, pageId);
+    if (window.location.hash !== nextHash) {
+      window.location.hash = nextHash;
+    }
   }
 
   async function handleLogout() {
     await logout();
-    setStatusMessage('Đã xác nhận đăng xuất (sẽ quay về màn hình Đăng nhập khi ghép API PB-06/PB-07).');
+    forceToLogin(true);
+  }
+
+  async function handleMarkNotificationRead(id) {
+    if (!currentUser) return;
+    try {
+      const updated = await markNotificationRead(id, {
+        role: currentUser.role,
+        stationId: currentUser.station_id,
+        userId: currentUser.id,
+      });
+      setNotifications((prev) =>
+        prev.map((n) =>
+          n.id === id ? { ...n, read_at: updated?.read_at || new Date().toISOString() } : n
+        )
+      );
+    } catch {
+      // Giữ nguyên nếu có lỗi tạm thời
+    }
+  }
+
+  async function handleMarkAllNotificationsRead() {
+    if (!currentUser) return;
+    try {
+      await markAllNotificationsRead({
+        role: currentUser.role,
+        stationId: currentUser.station_id,
+        userId: currentUser.id,
+      });
+      const now = new Date().toISOString();
+      setNotifications((prev) => prev.map((n) => (n.read_at ? n : { ...n, read_at: now })));
+    } catch {
+      // Giữ nguyên nếu có lỗi tạm thời
+    }
+  }
+
+  if (authChecking) {
+    return (
+      <div className="min-h-screen bg-stone-50 text-stone-700 flex items-center justify-center p-6">
+        <div className="text-center space-y-2">
+          <div className="text-3xl animate-pulse">🍻</div>
+          <p className="text-sm font-semibold">Đang kiểm tra phiên đăng nhập...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return <LoginScreen backendHealthy={backendHealthy} onLoginSuccess={handleLoginSuccess} />;
   }
 
   return (
     <AppLayout
       currentUser={currentUser}
       activePage={activePage}
-      onSelectPage={setActivePage}
+      onSelectPage={handleSelectPage}
       notifications={notifications}
       onMarkNotificationRead={handleMarkNotificationRead}
+      onMarkAllNotificationRead={handleMarkAllNotificationsRead}
       onLogout={handleLogout}
       backendHealthy={backendHealthy}
-      demoUsers={users}
-      onSwitchDemoUser={handleSwitchDemoUser}
     >
       {statusMessage && (
         <div className="mb-5 rounded-xl bg-amber-50 border border-amber-300 px-4 py-3 text-sm text-amber-950 flex items-center justify-between gap-3 shadow-2xs">

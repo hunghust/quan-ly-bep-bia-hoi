@@ -4,18 +4,33 @@ export const ROLE_LABELS = {
   line_cook: 'Đầu bếp trạm',
 };
 
-// Cấu hình menu điều hướng riêng cho từng vai trò (PB-05 & R10)
+// Cấu hình menu điều hướng và đường dẫn hash riêng cho từng vai trò (PB-05, PB-07, R10)
 export const ROLE_NAV_ITEMS = {
   waiter: [
-    { id: 'waiter_order', label: 'Tạo order', screenCode: 'MH-W1', icon: '📝' },
-    { id: 'waiter_ready', label: 'Đơn & Món cần bưng', screenCode: 'MH-W2', icon: '🍽️' },
+    { id: 'waiter_order', label: 'Tạo order', screenCode: 'MH-W1', icon: '📝', hash: '#/waiter/order' },
+    { id: 'waiter_ready', label: 'Đơn & Món cần bưng', screenCode: 'MH-W2', icon: '🍽️', hash: '#/waiter/ready' },
   ],
   head_chef: [
-    { id: 'chef_pending', label: 'Order chờ xác nhận', screenCode: 'MH-B1', icon: '📥' },
-    { id: 'chef_board', label: 'Sơ đồ trạm', screenCode: 'MH-B2', icon: '📊' },
+    { id: 'chef_pending', label: 'Order chờ xác nhận', screenCode: 'MH-B1', icon: '📥', hash: '#/head-chef/pending' },
+    { id: 'chef_board', label: 'Sơ đồ trạm', screenCode: 'MH-B2', icon: '📊', hash: '#/head-chef/board' },
   ],
   line_cook: [
-    { id: 'cook_kds', label: 'Màn hình trạm bếp', screenCode: 'MH-K1', icon: '🔥' },
+    { id: 'cook_kds', label: 'Màn hình trạm bếp', screenCode: 'MH-K1', icon: '🔥', hash: '#/kitchen' },
   ],
 };
 
+export function getDefaultPageForRole(role) {
+  return ROLE_NAV_ITEMS[role]?.[0]?.id || '';
+}
+
+export function getHashForPage(role, pageId) {
+  const found = (ROLE_NAV_ITEMS[role] || []).find((item) => item.id === pageId);
+  return found?.hash || '#/login';
+}
+
+export function getPageByHash(role, hash) {
+  if (!hash) return null;
+  const cleanHash = hash.split('?')[0];
+  const found = (ROLE_NAV_ITEMS[role] || []).find((item) => item.hash === cleanHash);
+  return found ? found.id : null;
+}

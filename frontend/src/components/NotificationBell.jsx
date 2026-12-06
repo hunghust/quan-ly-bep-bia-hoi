@@ -19,7 +19,10 @@ function formatPayload(rawPayload) {
     const parts = [];
     if (obj.table_no) parts.push(obj.table_no);
     if (obj.dish_name) parts.push(obj.dish_name);
+    if (obj.name) parts.push(obj.name);
     if (obj.quantity) parts.push(`×${obj.quantity}`);
+    if (obj.action === 'sold_out') parts.push('(Hết hàng)');
+    if (obj.action === 'reopened') parts.push('(Mở bán lại)');
     return parts.length > 0 ? parts.join(' • ') : String(rawPayload);
   } catch {
     return String(rawPayload);
@@ -27,10 +30,10 @@ function formatPayload(rawPayload) {
 }
 
 /**
- * Chuông thông báo dùng chung (PB-05 / MH-02).
+ * Chuông thông báo dùng chung (PB-04 / PB-05 / MH-02).
  * Responsive: trên mobile (<640px) mở cố định căn đều 2 mép màn hình để không bao giờ bị cắt lề.
  */
-export default function NotificationBell({ notifications = [], onMarkRead }) {
+export default function NotificationBell({ notifications = [], onMarkRead, onMarkAllRead }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef(null);
 
@@ -73,17 +76,28 @@ export default function NotificationBell({ notifications = [], onMarkRead }) {
 
       {open && (
         <div className="fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 w-auto sm:w-96 rounded-2xl bg-white border border-stone-200 shadow-2xl z-50 overflow-hidden">
-          <div className="px-4 py-3 bg-stone-50 border-b border-stone-200 flex items-center justify-between">
+          <div className="px-4 py-3 bg-stone-50 border-b border-stone-200 flex items-center justify-between gap-2">
             <span className="text-sm font-bold text-stone-900">
               Thông báo ({unreadCount} chưa đọc)
             </span>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="text-xs font-semibold text-stone-500 hover:text-stone-900 px-2.5 py-1.5 rounded-lg hover:bg-stone-200/70 cursor-pointer"
-            >
-              Đóng
-            </button>
+            <div className="flex items-center gap-1">
+              {unreadCount > 0 && onMarkAllRead && (
+                <button
+                  type="button"
+                  onClick={onMarkAllRead}
+                  className="text-xs font-bold text-amber-700 hover:text-amber-900 px-2 py-1.5 rounded-lg hover:bg-amber-100 cursor-pointer"
+                >
+                  Đọc tất cả
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="text-xs font-semibold text-stone-500 hover:text-stone-900 px-2.5 py-1.5 rounded-lg hover:bg-stone-200/70 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
           </div>
 
           <div className="max-h-80 overflow-y-auto divide-y divide-stone-100">
