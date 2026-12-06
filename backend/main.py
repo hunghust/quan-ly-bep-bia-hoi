@@ -4,10 +4,11 @@ from fastapi.middleware.cors import CORSMiddleware
 import sqlite3
 from typing import List, Dict, Any
 
-from database import init_db, get_db
+from database import SEED_TABLES, init_db, get_db
 from notification_service import router as notification_router
 from auth_controller import router as auth_router
 from menu_controller import router as menu_router
+from order_controller import router as order_router
 
 
 @asynccontextmanager
@@ -90,14 +91,6 @@ def get_stations(db: sqlite3.Connection = Depends(get_db)):
     return [{"id": r["id"], "name": r["name"], "description": r["description"]} for r in rows]
 
 
-# Danh sách bàn nạp sẵn dạng cấu hình tĩnh theo giả định A6 (PB-03)
-SEED_TABLES = (
-    [{"table_no": f"Bàn {i:02d}", "area": "Tầng 1 - Sảnh chính"} for i in range(1, 11)]
-    + [{"table_no": f"Bàn {i:02d}", "area": "Tầng 2 - Ngoài trời"} for i in range(11, 16)]
-    + [{"table_no": "Bàn VIP 1", "area": "Phòng VIP"}, {"table_no": "Bàn VIP 2", "area": "Phòng VIP"}]
-)
-
-
 @app.get("/api/tables")
 def get_tables():
     """Lấy danh sách bàn ăn nạp sẵn theo giả định A6 (PB-03)."""
@@ -132,4 +125,5 @@ def get_users(db: sqlite3.Connection = Depends(get_db)):
 app.include_router(notification_router)
 app.include_router(auth_router)
 app.include_router(menu_router)
+app.include_router(order_router)
 
