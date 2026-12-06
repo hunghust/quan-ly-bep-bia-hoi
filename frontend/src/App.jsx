@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import AppLayout from './components/AppLayout';
 import DishCard from './components/DishCard';
 import ConfirmModal from './components/ConfirmModal';
 import LoginScreen from './components/LoginScreen';
+import WaiterOrderScreen from './components/WaiterOrderScreen';
+import HeadChefPendingScreen from './components/HeadChefPendingScreen';
 import {
   getDefaultPageForRole,
   getHashForPage,
@@ -37,6 +39,11 @@ export default function App() {
 
   const [confirmAction, setConfirmAction] = useState(null);
   const [statusMessage, setStatusMessage] = useState('');
+  const lastMenuNotifIdRef = useRef(null);
+
+  const refreshMenuItems = useCallback(() => {
+    getMenuItems().then(setMenuItems).catch(() => {});
+  }, []);
 
   const forceToLogin = useCallback((clearLocal = true) => {
     if (clearLocal) clearSession();
@@ -45,6 +52,7 @@ export default function App() {
     setNotifications([]);
     setConfirmAction(null);
     setStatusMessage('');
+    lastMenuNotifIdRef.current = null;
     if (window.location.hash !== '#/login') {
       window.history.replaceState(null, '', '#/login');
     }
@@ -130,10 +138,10 @@ export default function App() {
     if (!currentUser) return;
     getStations().then(setStations).catch(() => {});
     getTables().then(setTables).catch(() => {});
-    getMenuItems().then(setMenuItems).catch(() => {});
-  }, [currentUser]);
+    refreshMenuItems();
+  }, [currentUser, refreshMenuItems]);
 
-  // Polling thông báo thật mỗi 2.5 giây (PB-04, R11)
+  // Polling thông báo thật mỗi 2.5 giây (PB-04, R11) & tự đồng bộ thực đơn khi có menu_changed (R03)
   useEffect(() => {
     if (!currentUser) return undefined;
     let cancelled = false;
@@ -147,6 +155,15 @@ export default function App() {
         });
         if (!cancelled && Array.isArray(rows)) {
           setNotifications(rows);
+          const maxMenuNotifId = rows
+            .filter((n) => n.type === 'menu_changed')
+            .reduce((maxId, n) => Math.max(maxId, n.id), 0);
+          if (lastMenuNotifIdRef.current === null) {
+            lastMenuNotifIdRef.current = maxMenuNotifId;
+          } else if (maxMenuNotifId > lastMenuNotifIdRef.current) {
+            lastMenuNotifIdRef.current = maxMenuNotifId;
+            refreshMenuItems();
+          }
         }
       } catch {
         // Bỏ qua lỗi mạng tạm thời; lần polling tiếp theo tự kết nối lại (NFR-07)
@@ -159,7 +176,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timerId);
     };
-  }, [currentUser]);
+  }, [currentUser, refreshMenuItems]);
 
   function handleLoginSuccess(loginResponse) {
     const user = loginResponse?.user;
@@ -258,39 +275,15 @@ export default function App() {
         </div>
       )}
 
-      {/* Waiter: Thực đơn gọi món */}
+      {/* Waiter: Thực đơn gọi món & giỏ order (PB-11 / MH-W1) */}
       {activePage === 'waiter_order' && (
-        <div className="space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-2xs">
-            <div>
-              <h2 className="text-lg sm:text-xl font-extrabold text-stone-900">
-                Thực Đơn Gọi Món
-              </h2>
-              <p className="text-sm text-stone-600 mt-0.5 tabular-nums">
-                {tables.length} bàn đang phục vụ • {menuItems.length} món ăn và đồ uống
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200">
-              Chọn món để tạo đơn cho bàn
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {menuItems.map((item) => (
-              <DishCard
-                key={item.id}
-                mode="menu"
-                dishName={item.name}
-                stationLabel={`${item.default_station_id} • ${item.station_name}`}
-                price={item.price}
-                isSoldOut={item.is_sold_out}
-                onSelect={() =>
-                  setStatusMessage(`Đã chọn món "${item.name}" — chức năng giỏ hàng & gửi đơn sẽ hoàn thiện tiếp.`)
-                }
-              />
-            ))}
-          </div>
-        </div>
+        <WaiterOrderScreen
+          tables={tables}
+          stations={stations}
+          menuItems={menuItems}
+          onRefreshMenu={refreshMenuItems}
+          onStatusMessage={setStatusMessage}
+        />
       )}
 
       {/* Waiter: Món sẵn sàng cần bưng */}
@@ -335,46 +328,15 @@ export default function App() {
         </div>
       )}
 
-      {/* Bếp trưởng: Đơn gọi món chờ duyệt */}
+      {/* Bếp trưởng: Đơn gọi món chờ duyệt (PB-12 / MH-B1) */}
       {activePage === 'chef_pending' && (
-        <div className="space-y-5">
-          <div className="bg-white rounded-2xl border border-stone-200 p-4 sm:p-5 shadow-2xs">
-            <h2 className="text-lg sm:text-xl font-extrabold text-stone-900">
-              Đơn Gọi Món Chờ Duyệt
-            </h2>
-            <p className="text-sm text-stone-600 mt-0.5">
-              Kiểm tra danh sách món từ nhân viên phục vụ và xác nhận để hệ thống tự động tách về từng trạm bếp.
-            </p>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <DishCard
-              mode="ticket"
-              tableNo="Bàn 03"
-              stationLabel="Đơn tổng chờ duyệt"
-              dishName="Bò xào cần tỏi"
-              quantity={1}
-              note="Ít dầu, nhiều tỏi"
-              status="awaiting_confirm"
-              elapsedText="Vừa gửi bởi Phạm Minh Tuấn"
-            >
-              <button
-                type="button"
-                onClick={() =>
-                  setConfirmAction({
-                    title: 'Xác nhận duyệt đơn gọi món',
-                    message: 'Xác nhận đơn Bàn 03 và tách các món xuống trạm chế biến?',
-                    confirmText: 'Xác nhận tách trạm',
-                    variant: 'primary',
-                    onDone: 'Đã duyệt đơn Bàn 03 và đẩy món về trạm chế biến.',
-                  })
-                }
-                className="min-h-[48px] flex-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-sm shadow-xs cursor-pointer"
-              >
-                Xác nhận tách trạm
-              </button>
-            </DishCard>
-          </div>
-        </div>
+        <HeadChefPendingScreen
+          menuItems={menuItems}
+          stations={stations}
+          onStatusMessage={setStatusMessage}
+          onSelectPage={handleSelectPage}
+          onAuthExpired={forceToLogin}
+        />
       )}
 
       {/* Bếp trưởng: Sơ đồ trạm bếp */}

@@ -174,33 +174,23 @@ export async function logout() {
 }
 
 // ============================================================================
-// Order & Điều phối (PB-10, PB-12, PB-13) & KDS (PB-15..PB-18)
+// Order & Điều phối (PB-10, PB-12, PB-13 - OrderController & StationRoutingService thật)
 // ============================================================================
 export function createOrder(payload) {
-  return requestWithMockFallback(
-    '/api/orders',
-    { method: 'POST', body: JSON.stringify(payload) },
-    () => ({
-      id: Math.floor(Math.random() * 1000) + 100,
-      table_no: payload.table_no,
-      status: 'awaiting_confirm',
-      created_at: new Date().toISOString(),
-      items: payload.items,
-      isMock: true,
-    })
-  );
+  return request('/api/orders', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export function getPendingOrders() {
-  return requestWithMockFallback('/api/orders?status=awaiting_confirm', {}, () => []);
+  return request('/api/orders?status=awaiting_confirm');
 }
 
 export function confirmOrder(orderId) {
-  return requestWithMockFallback(
-    `/api/orders/${orderId}/confirm`,
-    { method: 'PUT' },
-    () => ({ id: orderId, status: 'confirmed', already_confirmed: false, isMock: true })
-  );
+  return request(`/api/orders/${orderId}/confirm`, {
+    method: 'PUT',
+  });
 }
 
 export function getStationItems(stationId) {
