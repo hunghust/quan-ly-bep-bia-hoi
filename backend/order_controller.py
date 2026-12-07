@@ -11,6 +11,7 @@
   + Phát thông báo `order_new` tới `head_chef` qua `NotificationService` trong cùng transaction.
 """
 
+import json
 import sqlite3
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -18,10 +19,11 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from auth_controller import User, get_current_user, require_waiter
+from auth_controller import User, get_current_user, require_head_chef, require_waiter
 from database import get_db
 from notification_service import NotificationService
 from order_item import OrderItem
+from station_routing_service import StationRoutingService
 
 
 VALID_ORDER_STATUSES = {"awaiting_confirm", "confirmed"}
@@ -132,6 +134,7 @@ class Order:
             "waiter_name": self.waiter_name,
             "status": self.status,
             "is_confirmed": self.is_confirmed(),
+            "has_snapshot": self.confirmed_snapshot is not None,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "items": self.items,
@@ -299,6 +302,63 @@ class OrderController:
         ).fetchall()
         return [Order.get_by_id(conn, r["id"]) for r in rows]
 
+    @staticmethod
+    def confirm_order(
+        conn: sqlite3.Connection,
+        order_id: int,
+        *,
+        by_user_id: Optional[int] = None,
+        commit: bool = True,
+    ) -> Order:
+        """Kịch bản 4.1 (PB-13, R02): Bếp trưởng xác nhận order, lưu snapshot và tách xuống trạm."""
+        order = Order.get_by_id(conn, order_id)
+        if order.is_confirmed():
+            # R02: Xác nhận lặp không tách lại món trùng và không phát thông báo trùng
+            return order
+
+        StationRoutingService.dispatch_items_to_stations(
+            conn,
+            order_id,
+            by_user_id=by_user_id,
+            commit=False,
+        )
+
+        # Tải lại danh sách món sau khi gán trạm & chuyển pending để lưu snapshot chuẩn xác (R02)
+        refreshed = Order.get_by_id(conn, order_id)
+        snapshot = {
+            "order_id": refreshed.id,
+            "order_code": refreshed.order_code,
+            "table_no": refreshed.table_no,
+            "items": [
+                {
+                    "order_item_id": it["id"],
+                    "menu_item_id": it["menu_item_id"],
+                    "menu_item_name": it["menu_item_name"],
+                    "quantity": it["quantity"],
+                    "note": it["note"],
+                    "station_id": it["station_id"],
+                    "status": it["status"],
+                }
+                for it in refreshed.items
+            ],
+        }
+        conn.execute(
+            """
+            UPDATE "Order"
+            SET status = 'confirmed',
+                confirmed_snapshot = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?;
+            """,
+            (json.dumps(snapshot, ensure_ascii=False), order_id),
+        )
+
+        if commit:
+            conn.commit()
+        return Order.get_by_id(conn, order_id)
+
+    confirmOrder = confirm_order
+
 
 class OrderItemInput(BaseModel):
     """Dòng món gửi lên khi tạo đơn."""
@@ -377,5 +437,23 @@ def get_order_endpoint(
     """Xem chi tiết một đơn gọi món kèm danh sách OrderItem."""
     try:
         return Order.get_by_id(db, order_id).to_dict()
+    except OrderNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+
+@router.post("/{order_id}/confirm")
+def confirm_order_endpoint(
+    order_id: int,
+    current_user: User = Depends(require_head_chef),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """Kịch bản 4.1 (PB-13): Bếp trưởng xác nhận order và tách món xuống từng trạm."""
+    try:
+        order = OrderController.confirm_order(
+            db,
+            order_id,
+            by_user_id=current_user.id,
+        )
+        return order.to_dict()
     except OrderNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
