@@ -430,3 +430,13 @@ def login_endpoint(body: LoginRequest, db: sqlite3.Connection = Depends(get_db))
 def get_me_endpoint(current_user: User = Depends(get_current_user)):
     """API lấy thông tin phiên làm việc hiện tại của nhân viên đã đăng nhập."""
     return current_user.to_dict()
+
+
+@router.post("/logout")
+def logout_endpoint(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
+    _current_user: User = Depends(get_current_user),
+):
+    """API đăng xuất, thu hồi phiên làm việc hiện tại (UC01 - Kịch bản 1.2, PB-08)."""
+    AuthController.logout(credentials.credentials)
+    return {"message": "Đã đăng xuất thành công."}

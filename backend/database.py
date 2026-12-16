@@ -7,6 +7,14 @@ BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "kitchen.db"
 INIT_SQL_PATH = BASE_DIR / "init_db.sql"
 
+# Danh sách bàn nạp sẵn dạng cấu hình tĩnh theo giả định A6 (PB-03)
+SEED_TABLES = (
+    [{"table_no": f"Bàn {i:02d}", "area": "Tầng 1 - Sảnh chính"} for i in range(1, 11)]
+    + [{"table_no": f"Bàn {i:02d}", "area": "Tầng 2 - Ngoài trời"} for i in range(11, 16)]
+    + [{"table_no": "Bàn VIP 1", "area": "Phòng VIP"}, {"table_no": "Bàn VIP 2", "area": "Phòng VIP"}]
+)
+VALID_TABLE_NOS = frozenset(t["table_no"] for t in SEED_TABLES)
+
 
 def get_connection() -> sqlite3.Connection:
     """Tạo kết nối tới SQLite database với WAL mode và Foreign Keys enabled."""

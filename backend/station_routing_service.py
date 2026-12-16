@@ -1,11 +1,12 @@
-"""Mô-đun dịch vụ điều phối món xuống các trạm bếp (PB-13).
+"""Dịch vụ điều phối và tách món theo trạm bếp (PB-13 - StationRoutingService).
 
 Đáp ứng:
-- Tài liệu Phân tích Thiết kế Phiên bản 6 (UC04 kịch bản 4.1; Phần V mục 1 & 2; Phần VI mục 2 & 3.1).
-- Quy tắc nghiệp vụ R02, R11, NFR-03, NFR-06:
-  + Tách từng `OrderItem` đang `awaiting_confirm` về `default_station_id` của `MenuItem`.
-  + Mọi chuyển trạng thái đi qua `OrderItem.confirm_dispatch(...)` (PB-14) để tự ghi `ItemStatusLog`.
-  + Phát thông báo `item_new` tới từng trạm bếp (`line_cook` + `station_id`) qua `NotificationService`.
+- Tài liệu Phân tích Thiết kế Phiên bản 6 (Phần III UC04 kịch bản 4.1; Phần V mục 1-2; Phần VI mục 2).
+- Quy tắc nghiệp vụ R02, R11, NFR-05, NFR-06:
+  + Khi Bếp trưởng xác nhận order tổng, tách từng OrderItem đang `awaiting_confirm`
+    về trạm mặc định của MenuItem và chuyển trạng thái sang `pending` qua máy trạng thái `OrderItem`.
+  + Tự động ghi nhận lịch sử `ItemStatusLog` cho từng món.
+  + Gửi thông báo `item_new` tới đúng các đầu bếp thuộc trạm có món mới (`R11`).
 """
 
 import sqlite3
@@ -16,102 +17,113 @@ from notification_service import NotificationService
 from order_item import OrderItem
 
 
-class StationRoutingError(ValueError):
-    """Ném ra khi không thể điều phối món xuống trạm bếp (ví dụ thiếu trạm mặc định)."""
+class OrderRoutingError(ValueError):
+    """Ném ra khi quá trình tách/điều phối món xuống trạm gặp dữ liệu không hợp lệ."""
 
 
 class StationRoutingService:
-    """Lớp điều khiển StationRoutingService (mẫu BCE) tách đơn xuống các trạm bếp."""
+    """Lớp điều khiển StationRoutingService (mẫu BCE) xử lý tách món xuống các trạm."""
 
-    @staticmethod
+    @classmethod
     def dispatch_items_to_stations(
+        cls,
         conn: sqlite3.Connection,
-        order_id: int,
+        order: Any,
         *,
         by_user_id: Optional[int] = None,
         commit: bool = True,
-    ) -> List[Dict[str, Any]]:
-        """Kịch bản 4.1: Gán trạm mặc định, chuyển `awaiting_confirm -> pending` và báo trạm."""
+    ) -> List[OrderItem]:
+        """Tách các món `awaiting_confirm` của một order về đúng trạm mặc định (Kịch bản 4.1).
+
+        Hỗ trợ nhận vào đối tượng `Order` hoặc `order_id: int` và cờ `commit=False`
+        để dùng chung giao dịch SQLite với `OrderController.confirm_order`.
+        """
+        order_id = order.id if hasattr(order, "id") else int(order)
         order_row = conn.execute(
-            'SELECT id, order_code, table_no FROM "Order" WHERE id = ?;',
+            'SELECT id, order_code, table_no, status FROM "Order" WHERE id = ?;',
             (order_id,),
         ).fetchone()
         if order_row is None:
-            raise StationRoutingError(f"Không tìm thấy đơn hàng #{order_id} để tách trạm.")
+            raise OrderRoutingError(f"Không tìm thấy đơn hàng #{order_id} để tách món.")
+
+        # R02: Đơn đã confirmed thì tuyệt đối không tách trùng thêm lần nữa
+        if order_row["status"] == "confirmed":
+            return []
 
         rows = conn.execute(
             """
-            SELECT oi.id AS item_id, oi.quantity, oi.note, oi.status,
-                   m.id AS menu_item_id, m.name AS menu_item_name, m.default_station_id
+            SELECT oi.*, m.name AS dish_name, m.default_station_id AS default_station_id
             FROM OrderItem oi
-            JOIN MenuItem m ON oi.menu_item_id = m.id
-            WHERE oi.order_id = ?
+            JOIN MenuItem m ON m.id = oi.menu_item_id
+            WHERE oi.order_id = ? AND oi.status = 'awaiting_confirm'
             ORDER BY oi.id ASC;
             """,
             (order_id,),
         ).fetchall()
 
-        dispatched: List[Dict[str, Any]] = []
-        grouped_by_station: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        if not rows:
+            raise OrderRoutingError(
+                f"Đơn hàng #{order_id} không có món nào ở trạng thái 'awaiting_confirm'."
+            )
 
-        for r in rows:
-            # R02: Chỉ tách các món còn `awaiting_confirm`, không bao giờ tách lại món đã `pending`+
-            if r["status"] != "awaiting_confirm":
-                continue
+        dispatched_items: List[OrderItem] = []
+        station_buckets: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
 
-            station_id = r["default_station_id"]
+        for row in rows:
+            station_id = row["default_station_id"]
             if not station_id:
-                raise StationRoutingError(
-                    f"Món '{r['menu_item_name']}' chưa cấu hình trạm mặc định."
+                raise OrderRoutingError(
+                    f"Món '{row['dish_name']}' (#{row['menu_item_id']}) chưa có trạm mặc định."
                 )
 
-            item = OrderItem.get_by_id(conn, r["item_id"])
-            item.confirm_dispatch(
+            item = OrderItem.from_row(row)
+            dispatched = item.confirm_dispatch(
                 conn,
-                station_id,
+                station_id=station_id,
                 by_user_id=by_user_id,
                 commit=False,
             )
+            dispatched_items.append(dispatched)
+            station_buckets[station_id].append(
+                {
+                    "order_item_id": dispatched.id,
+                    "menu_item_id": dispatched.menu_item_id,
+                    "dish_name": row["dish_name"],
+                    "quantity": dispatched.quantity,
+                    "note": dispatched.note,
+                }
+            )
 
-            entry = {
-                "order_item_id": item.id,
-                "menu_item_id": r["menu_item_id"],
-                "menu_item_name": r["menu_item_name"],
-                "quantity": item.quantity,
-                "note": item.note,
+        order_code = order_row["order_code"] or f"ORD-{order_id:03d}"
+        table_no = order_row["table_no"]
+
+        for station_id, bucket_items in station_buckets.items():
+            summary_dishes = ", ".join(
+                f"{entry['dish_name']} (×{entry['quantity']})" for entry in bucket_items
+            )
+            payload = {
+                "order_id": order_id,
+                "order_code": order_code,
+                "table_no": table_no,
                 "station_id": station_id,
-                "status": item.status,
+                "item_count": len(bucket_items),
+                "items": bucket_items,
+                "message": (
+                    f"{table_no} ({order_code}): {len(bucket_items)} món mới — {summary_dishes}"
+                ),
             }
-            dispatched.append(entry)
-            grouped_by_station[station_id].append(entry)
-
-        # Phát 1 thông báo `item_new` cho mỗi trạm có món mới
-        for station_id, station_items in grouped_by_station.items():
             NotificationService.notify(
                 conn,
                 {"role": "line_cook", "station_id": station_id},
                 "item_new",
-                {
-                    "order_id": order_row["id"],
-                    "order_code": order_row["order_code"],
-                    "table_no": order_row["table_no"],
-                    "station_id": station_id,
-                    "item_count": len(station_items),
-                    "items": [
-                        {
-                            "order_item_id": x["order_item_id"],
-                            "name": x["menu_item_name"],
-                            "quantity": x["quantity"],
-                            "note": x["note"],
-                        }
-                        for x in station_items
-                    ],
-                },
+                payload,
                 commit=False,
             )
 
         if commit:
             conn.commit()
-        return dispatched
+        return dispatched_items
 
+    # Alias camelCase khớp sơ đồ lớp tài liệu thiết kế (Phần VI mục 2)
     dispatchItemsToStations = dispatch_items_to_stations
+

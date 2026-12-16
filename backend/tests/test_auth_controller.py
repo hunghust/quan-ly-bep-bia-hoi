@@ -27,6 +27,7 @@ from auth_controller import (
     get_current_user,
     get_me_endpoint,
     login_endpoint,
+    logout_endpoint,
     require_roles,
 )
 from database import INIT_SQL_PATH
@@ -229,3 +230,22 @@ def test_fastapi_auth_routes_and_endpoints(db_conn):
     with pytest.raises(HTTPException) as exc_403:
         login_endpoint(LoginRequest(username="bep_nuong", password="123456"), db=db_conn)
     assert exc_403.value.status_code == 403
+
+
+def test_logout_endpoint_revokes_token_pb08(db_conn):
+    """Kiểm tra PB-08: route `/api/auth/logout` thu hồi token và chặn dùng lại sau đăng xuất."""
+    assert "/api/auth/logout" in app.openapi()["paths"]
+
+    login_res = login_endpoint(LoginRequest(username="waiter_01", password="123456"), db=db_conn)
+    creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=login_res["access_token"])
+
+    user = get_current_user(credentials=creds, db=db_conn)
+    assert user.username == "waiter_01"
+
+    logout_res = logout_endpoint(credentials=creds, _current_user=user)
+    assert logout_res["message"] == "Đã đăng xuất thành công."
+
+    # Sau khi đăng xuất, token cũ phải bị từ chối với HTTP 401
+    with pytest.raises(HTTPException) as exc_after_logout:
+        get_current_user(credentials=creds, db=db_conn)
+    assert exc_after_logout.value.status_code == 401
