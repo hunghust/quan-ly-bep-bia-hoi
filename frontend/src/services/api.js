@@ -78,6 +78,22 @@ export const getHealth = () => request('/api/health');
 export const getStations = () => request('/api/stations');
 export const getTables = () => request('/api/tables');
 export const getMenuItems = () => request('/api/menu-items');
+export const getAdminMenuItems = () => request('/api/menu-items?include_inactive=true');
+export const createMenuItem = (payload) =>
+  request('/api/menu-items', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+export const updateMenuItem = (menuItemId, payload) =>
+  request(`/api/menu-items/${menuItemId}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+export const setMenuItemActive = (menuItemId, active) =>
+  request(`/api/menu-items/${menuItemId}/active`, {
+    method: 'PATCH',
+    body: JSON.stringify({ active: Boolean(active) }),
+  });
 export const getUsers = () => request('/api/users');
 
 // ============================================================================
@@ -139,14 +155,15 @@ export function getMe() {
 
 export async function logout() {
   const token = getStoredToken();
+  clearSession();
+  if (!token) return;
   try {
-    if (token) {
-      await request('/api/auth/logout', { method: 'POST' });
-    }
+    await request('/api/auth/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
   } catch {
-    // Dù token đã hết hạn (401) hoặc mất mạng vẫn dọn sạch phiên cục bộ
-  } finally {
-    clearSession();
+    // Phiên cục bộ đã được dọn sạch; bỏ qua lỗi nếu token đã hết hạn trước đó
   }
 }
 

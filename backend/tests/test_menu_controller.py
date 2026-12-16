@@ -7,13 +7,17 @@ Bao phủ:
 - Tích hợp router `/api/menu-items` vào FastAPI app và transaction `commit=False`.
 """
 
+import asyncio
+import json
 import sqlite3
+from urllib.parse import urlsplit
+
 import pytest
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 
 from auth_controller import AuthController, clear_revoked_tokens, get_current_user, require_head_chef
-from database import INIT_SQL_PATH
+from database import INIT_SQL_PATH, get_db
 from main import app
 from menu_controller import (
     ActiveRequest,
@@ -40,7 +44,7 @@ def db_conn(tmp_path):
     """Tạo CSDL SQLite sạch cho mỗi ca kiểm thử từ init_db.sql."""
     clear_revoked_tokens()
     db_file = tmp_path / "test_menu.db"
-    conn = sqlite3.connect(str(db_file))
+    conn = sqlite3.connect(str(db_file), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     with open(INIT_SQL_PATH, "r", encoding="utf-8") as f:
@@ -257,3 +261,118 @@ def test_menu_api_routes_and_head_chef_authorization(db_conn):
     with pytest.raises(HTTPException) as exc_404:
         get_menu_item_endpoint(99999, db=db_conn)
     assert exc_404.value.status_code == 404
+
+
+def _asgi_request(conn: sqlite3.Connection, method: str, url: str, *, token=None, json_body=None):
+    split = urlsplit(url)
+    body_bytes = json.dumps(json_body, ensure_ascii=False).encode("utf-8") if json_body is not None else b""
+    headers = [(b"content-type", b"application/json")]
+    if token:
+        headers.append((b"authorization", f"Bearer {token}".encode("ascii")))
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": method.upper(),
+        "scheme": "http",
+        "path": split.path,
+        "raw_path": split.path.encode("ascii"),
+        "query_string": split.query.encode("ascii"),
+        "headers": headers,
+        "client": ("127.0.0.1", 50000),
+        "server": ("testserver", 80),
+    }
+
+    async def _call():
+        received = False
+        response_status = 500
+        response_chunks = []
+
+        async def receive():
+            nonlocal received
+            if received:
+                return {"type": "http.disconnect"}
+            received = True
+            return {"type": "http.request", "body": body_bytes, "more_body": False}
+
+        async def send(message):
+            nonlocal response_status
+            if message["type"] == "http.response.start":
+                response_status = message["status"]
+            elif message["type"] == "http.response.body":
+                response_chunks.append(message.get("body", b""))
+
+        app.dependency_overrides[get_db] = lambda: conn
+        try:
+            await app(scope, receive, send)
+        finally:
+            app.dependency_overrides.pop(get_db, None)
+
+        raw_body = b"".join(response_chunks).decode("utf-8")
+        return {"status_code": response_status, "json": json.loads(raw_body) if raw_body else None}
+
+    return asyncio.run(_call())
+
+
+def test_menu_http_asgi_pb19_rbac_edit_duplicate_and_hide(db_conn):
+    """PB-19 / R10: Full HTTP ASGI CRUD menu, trùng tên khi sửa, ẩn/hiện món và phân quyền 401/403."""
+    chef_token = AuthController.login(db_conn, "bep_truong", "123456")["access_token"]
+    waiter_token = AuthController.login(db_conn, "waiter_01", "123456")["access_token"]
+    cook_token = AuthController.login(db_conn, "bep_nuong", "123456")["access_token"]
+
+    # Chưa đăng nhập -> 401; Waiter / Đầu bếp trạm sửa menu -> 403
+    sample = {"name": "Dưa chuột chẻ", "default_station_id": "ST03", "price": 20000}
+    assert _asgi_request(db_conn, "POST", "/api/menu-items", json_body=sample)["status_code"] == 401
+    assert _asgi_request(db_conn, "POST", "/api/menu-items", token=waiter_token, json_body=sample)["status_code"] == 403
+    assert _asgi_request(db_conn, "POST", "/api/menu-items", token=cook_token, json_body=sample)["status_code"] == 403
+    assert _asgi_request(db_conn, "PUT", "/api/menu-items/1", token=waiter_token, json_body={"price": 1000})["status_code"] == 403
+    assert _asgi_request(db_conn, "PATCH", "/api/menu-items/1/active", token=cook_token, json_body={"active": False})["status_code"] == 403
+
+    # Bếp trưởng tạo món mới không cần giá bắt buộc (A4)
+    created = _asgi_request(
+        db_conn,
+        "POST",
+        "/api/menu-items",
+        token=chef_token,
+        json_body={"name": "Dưa chuột chẻ", "default_station_id": "ST03"},
+    )
+    assert created["status_code"] == 201
+    new_id = created["json"]["id"]
+    assert created["json"]["price"] == 0
+
+    # Sửa món giữ nguyên tên hiện tại (chỉ đổi trạm/giá) -> 200 OK
+    same_name_edit = _asgi_request(
+        db_conn,
+        "PUT",
+        f"/api/menu-items/{new_id}",
+        token=chef_token,
+        json_body={"name": "Dưa chuột chẻ", "default_station_id": "ST03", "price": 25000},
+    )
+    assert same_name_edit["status_code"] == 200
+    assert same_name_edit["json"]["price"] == 25000
+
+    # Sửa tên trùng với món khác đang có (không phân biệt hoa/thường + khoảng trắng) -> 409
+    dup_edit = _asgi_request(
+        db_conn,
+        "PUT",
+        f"/api/menu-items/{new_id}",
+        token=chef_token,
+        json_body={"name": "  bò xào cần tỏi "},
+    )
+    assert dup_edit["status_code"] == 409
+
+    # Ẩn món -> GET mặc định không thấy, include_inactive=true mới thấy; khôi phục -> hiện lại
+    assert _asgi_request(db_conn, "PATCH", f"/api/menu-items/{new_id}/active", token=chef_token, json_body={"active": False})["status_code"] == 200
+    public_ids = [m["id"] for m in _asgi_request(db_conn, "GET", "/api/menu-items")["json"]]
+    admin_ids = [m["id"] for m in _asgi_request(db_conn, "GET", "/api/menu-items?include_inactive=true")["json"]]
+    assert new_id not in public_ids
+    assert new_id in admin_ids
+
+    assert _asgi_request(db_conn, "PATCH", f"/api/menu-items/{new_id}/active", token=chef_token, json_body={"active": True})["status_code"] == 200
+    public_ids_after = [m["id"] for m in _asgi_request(db_conn, "GET", "/api/menu-items")["json"]]
+    assert new_id in public_ids_after
+
+    # Waiter nhận đủ thông báo menu_changed kèm message tiếng Việt
+    waiter_notifs = NotificationService.list_for(db_conn, role="waiter", notif_type="menu_changed")
+    assert all(bool(n.to_dict()["data"].get("message")) for n in waiter_notifs)

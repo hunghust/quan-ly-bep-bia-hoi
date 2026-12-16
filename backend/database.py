@@ -30,27 +30,36 @@ def get_connection() -> sqlite3.Connection:
 
 
 def init_db(force: bool = False):
-    """Khởi tạo cấu trúc bảng và seed data từ init_db.sql nếu chưa có."""
+    """Khởi tạo cấu trúc bảng và tự chạy migration an toàn cho CSDL hiện có (PB-02, PB-31)."""
+    from migrations import run_migrations
+
     if not DB_PATH.exists() or force:
         print(f"[DB] Initializing database at {DB_PATH}...")
         if not INIT_SQL_PATH.exists():
             raise FileNotFoundError(f"SQL file not found at {INIT_SQL_PATH}")
-        
+
         with open(INIT_SQL_PATH, "r", encoding="utf-8") as f:
             sql_script = f.read()
 
         conn = get_connection()
         try:
             conn.executescript(sql_script)
+            run_migrations(conn, commit=False)
             conn.commit()
             print("[DB] Database initialized successfully with tables and seed data.")
         finally:
             conn.close()
     else:
-        # Đảm bảo WAL mode được kích hoạt mỗi lần mở
+        # Đảm bảo WAL mode + chạy idempotent migration cho tệp CSDL cũ không mất dữ liệu
         conn = get_connection()
-        conn.close()
-        print(f"[DB] Database already exists at {DB_PATH}.")
+        try:
+            summary = run_migrations(conn)
+            if summary["created_tables"]:
+                print(f"[DB] Migrated existing database, added tables: {summary['created_tables']}")
+            else:
+                print(f"[DB] Database already exists and up-to-date at {DB_PATH}.")
+        finally:
+            conn.close()
 
 
 def get_db() -> Generator[sqlite3.Connection, None, None]:
