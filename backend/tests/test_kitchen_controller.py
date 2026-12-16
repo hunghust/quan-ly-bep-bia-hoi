@@ -190,9 +190,14 @@ def test_station_items_fifo_and_role_isolation_pb15(db_conn):
     # Waiter cố xem màn hình trạm bếp -> 403
     assert _asgi_request(db_conn, "GET", "/api/stations/ST01/items", token=waiter_token)["status_code"] == 403
 
-    # Bếp trưởng xem được cả ST01 lẫn ST03 (PB-16 / MH-B2)
+    # Bếp trưởng xem được cả ST01 lẫn ST03 (PB-16 / MH-B2) và API 1-call /api/stations/board
     assert len(_asgi_request(db_conn, "GET", "/api/stations/ST01/items", token=chef_token)["json"]) == 2
     assert len(_asgi_request(db_conn, "GET", "/api/stations/ST03/items", token=chef_token)["json"]) == 1
+    board_resp = _asgi_request(db_conn, "GET", "/api/stations/board", token=chef_token)
+    assert board_resp["status_code"] == 200
+    assert len(board_resp["json"]["ST01"]) == 2
+    assert len(board_resp["json"]["ST03"]) == 1
+    assert _asgi_request(db_conn, "GET", "/api/stations/board", token=cook_nuong_token)["status_code"] == 403
 
     # Trạm không tồn tại -> 404
     assert _asgi_request(db_conn, "GET", "/api/stations/ST99/items", token=chef_token)["status_code"] == 404
