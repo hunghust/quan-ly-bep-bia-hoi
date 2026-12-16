@@ -5,6 +5,7 @@ import WaiterOrderScreen from './components/WaiterOrderScreen';
 import WaiterReadyScreen from './components/WaiterReadyScreen';
 import HeadChefPendingScreen from './components/HeadChefPendingScreen';
 import ChefStationOverviewScreen from './components/ChefStationOverviewScreen';
+import HeadChefMenuScreen from './components/HeadChefMenuScreen';
 import LineCookKdsScreen from './components/LineCookKdsScreen';
 import {
   getDefaultPageForRole,
@@ -140,20 +141,30 @@ export default function App() {
     refreshMenuItems();
   }, [currentUser, refreshMenuItems]);
 
-  // Polling thông báo thật mỗi 2.5 giây (PB-04, R11) & tự đồng bộ thực đơn khi có menu_changed (R03)
+  // Polling thông báo thật mỗi 2.5 giây theo chu kỳ tuần tự (PB-04, R11) & đồng bộ menu (R03)
   useEffect(() => {
     if (!currentUser) return undefined;
     let cancelled = false;
+    let timerId = null;
 
     async function fetchLatestNotifications() {
+      if (cancelled || !getStoredToken()) return;
       try {
         const rows = await getNotifications({
           role: currentUser.role,
           stationId: currentUser.station_id,
           userId: currentUser.id,
         });
-        if (!cancelled && Array.isArray(rows)) {
-          setNotifications(rows);
+        if (!cancelled && Array.isArray(rows) && getStoredToken()) {
+          setNotifications((prev) => {
+            if (
+              prev.length === rows.length &&
+              prev.every((p, idx) => p.id === rows[idx].id && p.read_at === rows[idx].read_at)
+            ) {
+              return prev;
+            }
+            return rows;
+          });
           const maxMenuNotifId = rows
             .filter((n) => n.type === 'menu_changed')
             .reduce((maxId, n) => Math.max(maxId, n.id), 0);
@@ -166,14 +177,17 @@ export default function App() {
         }
       } catch {
         // Bỏ qua lỗi mạng tạm thời; lần polling tiếp theo tự kết nối lại (NFR-07)
+      } finally {
+        if (!cancelled && getStoredToken()) {
+          timerId = window.setTimeout(fetchLatestNotifications, POLL_INTERVAL_MS);
+        }
       }
     }
 
     fetchLatestNotifications();
-    const timerId = window.setInterval(fetchLatestNotifications, POLL_INTERVAL_MS);
     return () => {
       cancelled = true;
-      window.clearInterval(timerId);
+      if (timerId !== null) window.clearTimeout(timerId);
     };
   }, [currentUser, refreshMenuItems]);
 
@@ -197,9 +211,9 @@ export default function App() {
     }
   }
 
-  async function handleLogout() {
-    await logout();
-    forceToLogin(true);
+  function handleLogout() {
+    logout();
+    forceToLogin(false);
   }
 
   async function handleMarkNotificationRead(id) {
@@ -308,6 +322,16 @@ export default function App() {
       {activePage === 'chef_board' && (
         <ChefStationOverviewScreen
           stations={stations}
+          onAuthExpired={forceToLogin}
+        />
+      )}
+
+      {/* Bếp trưởng: Quản lý thực đơn (PB-20 / MH-B4) */}
+      {activePage === 'chef_menu' && (
+        <HeadChefMenuScreen
+          stations={stations}
+          onMenuMutated={refreshMenuItems}
+          onStatusMessage={setStatusMessage}
           onAuthExpired={forceToLogin}
         />
       )}

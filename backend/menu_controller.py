@@ -133,6 +133,30 @@ class MenuItem:
         }
 
 
+_MENU_ACTION_LABELS: Dict[str, str] = {
+    "created": "Món mới trong thực đơn",
+    "updated": "Cập nhật thông tin món",
+    "hidden": "Tạm ẩn món khỏi thực đơn",
+    "restored": "Khôi phục món vào thực đơn",
+    "sold_out": "Báo hết hàng",
+    "reopened": "Mở bán lại món",
+}
+
+
+def _build_menu_notification_payload(action: str, item: MenuItem) -> Dict[str, Any]:
+    """Chuẩn hóa payload `menu_changed` (kèm message tiếng Việt cho chuông MH-02)."""
+    prefix = _MENU_ACTION_LABELS.get(action, "Cập nhật thực đơn")
+    return {
+        "action": action,
+        "menu_item_id": item.id,
+        "name": item.name,
+        "default_station_id": item.default_station_id,
+        "is_sold_out": bool(item.is_sold_out),
+        "active": bool(item.active),
+        "message": f"{prefix}: {item.name}",
+    }
+
+
 class MenuController:
     """Lớp điều khiển MenuController (mẫu BCE) xử lý thực đơn & tình trạng bán."""
 
@@ -246,14 +270,7 @@ class MenuController:
                 conn,
                 {"role": "waiter"},
                 "menu_changed",
-                {
-                    "action": "created",
-                    "menu_item_id": created.id,
-                    "name": created.name,
-                    "default_station_id": created.default_station_id,
-                    "is_sold_out": bool(created.is_sold_out),
-                    "active": bool(created.active),
-                },
+                _build_menu_notification_payload("created", created),
                 commit=False,
             )
             if commit:
@@ -312,14 +329,7 @@ class MenuController:
             conn,
             {"role": "waiter"},
             "menu_changed",
-            {
-                "action": action,
-                "menu_item_id": updated.id,
-                "name": updated.name,
-                "default_station_id": updated.default_station_id,
-                "is_sold_out": bool(updated.is_sold_out),
-                "active": bool(updated.active),
-            },
+            _build_menu_notification_payload(action, updated),
             commit=False,
         )
         if commit:
@@ -347,18 +357,12 @@ class MenuController:
             item.reopen(conn, commit=False)
 
         if changed:
+            action = "sold_out" if flag else "reopened"
             NotificationService.notify(
                 conn,
                 {"role": "waiter"},
                 "menu_changed",
-                {
-                    "action": "sold_out" if flag else "reopened",
-                    "menu_item_id": item.id,
-                    "name": item.name,
-                    "default_station_id": item.default_station_id,
-                    "is_sold_out": bool(item.is_sold_out),
-                    "active": bool(item.active),
-                },
+                _build_menu_notification_payload(action, item),
                 commit=False,
             )
 
