@@ -12,7 +12,11 @@ export const ROLE_NAV_ITEMS = {
   ],
   head_chef: [
     { id: 'chef_pending', label: 'Order chờ xác nhận', screenCode: 'MH-B1', icon: '📥', hash: '#/head-chef/pending' },
+    { id: 'chef_updates', label: 'Cập nhật order', screenCode: 'MH-B3', icon: '🔄', hash: '#/head-chef/updates' },
     { id: 'chef_board', label: 'Sơ đồ trạm', screenCode: 'MH-B2', icon: '📊', hash: '#/head-chef/board' },
+    { id: 'chef_menu', label: 'Thực đơn', screenCode: 'MH-B4', icon: '📋', hash: '#/head-chef/menu' },
+    { id: 'chef_ingredients', label: 'Nguyên liệu', screenCode: 'MH-B5', icon: '🧂', hash: '#/head-chef/ingredients' },
+    { id: 'chef_bom', label: 'Định mức BOM', screenCode: 'MH-B6', icon: '📖', hash: '#/head-chef/bom' },
   ],
   line_cook: [
     { id: 'cook_kds', label: 'Màn hình trạm bếp', screenCode: 'MH-K1', icon: '🔥', hash: '#/kitchen' },

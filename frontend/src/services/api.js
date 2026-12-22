@@ -78,6 +78,22 @@ export const getHealth = () => request('/api/health');
 export const getStations = () => request('/api/stations');
 export const getTables = () => request('/api/tables');
 export const getMenuItems = () => request('/api/menu-items');
+export const getAdminMenuItems = () => request('/api/menu-items?include_inactive=true');
+export const createMenuItem = (payload) =>
+  request('/api/menu-items', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+export const updateMenuItem = (menuItemId, payload) =>
+  request(`/api/menu-items/${menuItemId}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+export const setMenuItemActive = (menuItemId, active) =>
+  request(`/api/menu-items/${menuItemId}/active`, {
+    method: 'PATCH',
+    body: JSON.stringify({ active: Boolean(active) }),
+  });
 export const getUsers = () => request('/api/users');
 
 // ============================================================================
@@ -139,14 +155,15 @@ export function getMe() {
 
 export async function logout() {
   const token = getStoredToken();
+  clearSession();
+  if (!token) return;
   try {
-    if (token) {
-      await request('/api/auth/logout', { method: 'POST' });
-    }
+    await request('/api/auth/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
   } catch {
-    // Dù token đã hết hạn (401) hoặc mất mạng vẫn dọn sạch phiên cục bộ
-  } finally {
-    clearSession();
+    // Phiên cục bộ đã được dọn sạch; bỏ qua lỗi nếu token đã hết hạn trước đó
   }
 }
 
@@ -171,10 +188,91 @@ export function confirmOrder(orderId) {
 }
 
 // ============================================================================
+// Cập nhật Order & Duyệt Diff (PB-21, PB-22, PB-26..PB-30)
+// ============================================================================
+export function getMyOrders() {
+  return request('/api/orders?mine=true');
+}
+
+export function updateOrder(orderId, items) {
+  return request(`/api/orders/${orderId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ items }),
+  });
+}
+
+export function getOrderUpdates({ status, orderId } = {}) {
+  const params = new URLSearchParams();
+  if (status) params.set('status', status);
+  if (orderId != null) params.set('order_id', String(orderId));
+  const qs = params.toString();
+  return request(`/api/order-updates${qs ? `?${qs}` : ''}`);
+}
+
+export function getOrderUpdate(updateId) {
+  return request(`/api/order-updates/${updateId}`);
+}
+
+export function applyOrderUpdate(updateId) {
+  return request(`/api/order-updates/${updateId}/apply`, {
+    method: 'PUT',
+  });
+}
+
+// ============================================================================
+// Nguyên liệu kho & Định mức BOM (PB-32, PB-33 - InventoryService thật)
+// ============================================================================
+export function getIngredients({ search } = {}) {
+  const params = new URLSearchParams();
+  if (search && search.trim()) params.set('search', search.trim());
+  const qs = params.toString();
+  return request(`/api/ingredients${qs ? `?${qs}` : ''}`);
+}
+
+export function createIngredient(payload) {
+  return request('/api/ingredients', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateIngredient(ingredientId, payload) {
+  return request(`/api/ingredients/${ingredientId}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteIngredient(ingredientId) {
+  return request(`/api/ingredients/${ingredientId}`, {
+    method: 'DELETE',
+  });
+}
+
+export function getBomOverview() {
+  return request('/api/bom');
+}
+
+export function getDishBom(menuItemId) {
+  return request(`/api/bom/${menuItemId}`);
+}
+
+export function saveDishBom(menuItemId, lines) {
+  return request(`/api/bom/${menuItemId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ lines }),
+  });
+}
+
+// ============================================================================
 // Tiến độ chế biến tại trạm & Bưng món (PB-15..PB-18 - KitchenController thật)
 // ============================================================================
 export function getStationItems(stationId) {
   return request(`/api/stations/${encodeURIComponent(stationId)}/items`);
+}
+
+export function getStationsBoard() {
+  return request('/api/stations/board');
 }
 
 export function getReadyItems() {
@@ -185,5 +283,22 @@ export function changeItemStatus(itemId, status) {
   return request(`/api/order-items/${itemId}/status`, {
     method: 'PUT',
     body: JSON.stringify({ status }),
+  });
+}
+
+// ============================================================================
+// Điều chuyển món giữa các trạm (PB-24, PB-25 - StationRoutingService thật)
+// ============================================================================
+export function reassignOrderItems(reassignments) {
+  return request('/api/order-items/reassign', {
+    method: 'PUT',
+    body: JSON.stringify({ reassignments }),
+  });
+}
+
+export function reassignOrderItem(itemId, stationId) {
+  return request(`/api/order-items/${itemId}/reassign`, {
+    method: 'PUT',
+    body: JSON.stringify({ station_id: stationId }),
   });
 }

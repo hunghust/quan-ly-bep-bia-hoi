@@ -131,6 +131,34 @@ class Order:
         self.__dict__.update(fresh.__dict__)
         return self
 
+    def update_snapshot(
+        self,
+        conn: sqlite3.Connection,
+        snapshot: Union[str, Dict[str, Any]],
+        *,
+        commit: bool = True,
+    ) -> "Order":
+        """Cập nhật confirmed_snapshot JSON cho đơn đã xác nhận (R02)."""
+        snapshot_text = (
+            snapshot
+            if isinstance(snapshot, str)
+            else json.dumps(snapshot, ensure_ascii=False)
+        )
+        conn.execute(
+            """
+            UPDATE "Order"
+            SET confirmed_snapshot = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?;
+            """,
+            (snapshot_text, self.id),
+        )
+        if commit:
+            conn.commit()
+        fresh = self.get_by_id(conn, self.id)
+        self.__dict__.update(fresh.__dict__)
+        return self
+
     def to_dict(
         self,
         *,
@@ -453,9 +481,278 @@ class OrderController:
         result["already_confirmed"] = False
         return result
 
+    @classmethod
+    def update_order(
+        cls,
+        conn: sqlite3.Connection,
+        order_id: int,
+        items: Sequence[Union[Dict[str, Any], BaseModel]],
+        *,
+        actor_user_id: Optional[int] = None,
+        commit: bool = True,
+    ) -> Dict[str, Any]:
+        """Kịch bản A2 & 3.2 (PB-21): Cập nhật đơn `awaiting_confirm` (ghi đè) hoặc `confirmed` (tạo OrderUpdateRequest)."""
+        order = Order.get_by_id(conn, order_id)
+        if not items:
+            raise InvalidOrderError("Danh sách món cập nhật không được để trống.")
+
+        parsed_entries: List[Dict[str, Any]] = []
+        seen_item_ids = set()
+        for raw in items:
+            entry = raw.model_dump() if isinstance(raw, BaseModel) else dict(raw)
+            order_item_id = entry.get("order_item_id")
+            menu_item_id = entry.get("menu_item_id")
+            quantity = entry.get("quantity")
+            raw_note = entry.get("note")
+            cancel = bool(entry.get("cancel", False))
+            rework = bool(entry.get("rework", False))
+
+            if order_item_id is not None:
+                if isinstance(order_item_id, bool) or not isinstance(order_item_id, int) or order_item_id <= 0:
+                    raise InvalidOrderError("Mã dòng món (order_item_id) phải là số nguyên dương.")
+                if order_item_id in seen_item_ids:
+                    raise InvalidOrderError(
+                        f"Dòng món #{order_item_id} bị lặp lại trong yêu cầu cập nhật."
+                    )
+                seen_item_ids.add(order_item_id)
+
+            if isinstance(menu_item_id, bool) or not isinstance(menu_item_id, int) or menu_item_id <= 0:
+                raise InvalidOrderError("Mã món ăn (menu_item_id) phải là số nguyên dương.")
+            if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+                raise InvalidOrderError("Số lượng món phải lớn hơn 0.")
+
+            note = raw_note.strip() if isinstance(raw_note, str) else None
+            if note == "":
+                note = None
+
+            parsed_entries.append(
+                {
+                    "order_item_id": order_item_id,
+                    "menu_item_id": menu_item_id,
+                    "quantity": quantity,
+                    "note": note,
+                    "cancel": cancel,
+                    "rework": rework,
+                }
+            )
+
+        order_code = order.order_code or f"ORD-{order.id:03d}"
+
+        # Ngoại lệ A2: Đơn chưa được Bếp trưởng xác nhận -> ghi đè trực tiếp các OrderItem awaiting_confirm
+        if order.status == "awaiting_confirm":
+            existing_rows = conn.execute(
+                "SELECT id FROM OrderItem WHERE order_id = ?;",
+                (order.id,),
+            ).fetchall()
+            existing_ids = {r["id"] for r in existing_rows}
+            for entry in parsed_entries:
+                if entry["order_item_id"] is not None and entry["order_item_id"] not in existing_ids:
+                    raise InvalidOrderError(
+                        f"Dòng món #{entry['order_item_id']} không thuộc đơn hàng {order_code}."
+                    )
+
+            active_entries = [e for e in parsed_entries if not e["cancel"]]
+            if not active_entries:
+                raise InvalidOrderError("Đơn hàng phải có ít nhất 1 món còn hiệu lực.")
+
+            normalized_items, menu_map = _normalize_order_items_input(conn, active_entries)
+            conn.execute("DELETE FROM OrderItem WHERE order_id = ?;", (order.id,))
+
+            updated_summaries: List[Dict[str, Any]] = []
+            for entry in normalized_items:
+                created_item = OrderItem.create(
+                    conn,
+                    order_id=order.id,
+                    menu_item_id=entry["menu_item_id"],
+                    quantity=entry["quantity"],
+                    note=entry["note"],
+                    by_user_id=actor_user_id or order.waiter_id,
+                    commit=False,
+                )
+                updated_summaries.append(
+                    {
+                        "order_item_id": created_item.id,
+                        "menu_item_id": created_item.menu_item_id,
+                        "dish_name": menu_map[entry["menu_item_id"]]["name"],
+                        "quantity": created_item.quantity,
+                        "note": created_item.note,
+                    }
+                )
+
+            conn.execute(
+                'UPDATE "Order" SET updated_at = CURRENT_TIMESTAMP WHERE id = ?;',
+                (order.id,),
+            )
+            summary_text = ", ".join(
+                f"{it['dish_name']} (×{it['quantity']})" for it in updated_summaries
+            )
+            NotificationService.notify(
+                conn,
+                "head_chef",
+                "order_updated",
+                {
+                    "order_id": order.id,
+                    "order_code": order_code,
+                    "table_no": order.table_no,
+                    "mode": "overwritten",
+                    "item_count": len(updated_summaries),
+                    "items": updated_summaries,
+                    "message": (
+                        f"Cập nhật order chờ duyệt {order_code} • {order.table_no} "
+                        f"({len(updated_summaries)} món): {summary_text}"
+                    ),
+                },
+                commit=False,
+            )
+
+            if commit:
+                conn.commit()
+            return {"mode": "overwritten", "order": cls.get_order(conn, order.id)}
+
+        # Kịch bản 3.2: Đơn đã xác nhận -> chỉ kiểm tra hết hàng với món THÊM MỚI (R03), lưu OrderUpdateRequest
+        snapshot_data: Dict[str, Any] = {}
+        if order.confirmed_snapshot:
+            try:
+                loaded = json.loads(order.confirmed_snapshot)
+                if isinstance(loaded, dict):
+                    snapshot_data = loaded
+            except (TypeError, ValueError):
+                snapshot_data = {}
+
+        snapshot_items = snapshot_data.get("items")
+        if not isinstance(snapshot_items, list):
+            live_items = _fetch_items_for_orders(conn, [order.id]).get(order.id, [])
+            snapshot_items = [
+                {
+                    "order_item_id": it["id"],
+                    "menu_item_id": it["menu_item_id"],
+                    "dish_name": it["dish_name"],
+                    "quantity": it["quantity"],
+                    "note": it["note"],
+                    "station_id": it["station_id"],
+                    "status": it["status"],
+                }
+                for it in live_items
+                if it["status"] != "cancelled"
+            ]
+
+        snapshot_by_id = {
+            int(it["order_item_id"]): it
+            for it in snapshot_items
+            if it.get("order_item_id") is not None and it.get("status") != "cancelled"
+        }
+
+        added_entries: List[Dict[str, Any]] = []
+        for entry in parsed_entries:
+            oid = entry["order_item_id"]
+            if oid is None:
+                if not entry["cancel"]:
+                    added_entries.append(entry)
+                continue
+            if oid not in snapshot_by_id:
+                raise InvalidOrderError(
+                    f"Dòng món #{oid} không thuộc đơn đã xác nhận {order_code} hoặc đã bị huỷ."
+                )
+            if entry["menu_item_id"] != int(snapshot_by_id[oid]["menu_item_id"]):
+                raise InvalidOrderError(
+                    f"Không thể đổi loại món trực tiếp trên dòng #{oid}; vui lòng huỷ dòng cũ và thêm món mới."
+                )
+
+        menu_names: Dict[int, Dict[str, Any]] = {}
+        if added_entries:
+            _, menu_map = _normalize_order_items_input(conn, added_entries)
+            for mid, mrow in menu_map.items():
+                menu_names[int(mid)] = {
+                    "name": mrow["name"],
+                    "default_station_id": mrow["default_station_id"],
+                }
+
+        diff = StationRoutingService.compute_order_diff(
+            snapshot_items,
+            parsed_entries,
+            menu_names=menu_names,
+        )
+        if not diff["added"] and not diff["cancelled"] and not diff["note_changed"]:
+            raise InvalidOrderError("Không phát hiện thay đổi nào so với đơn đã xác nhận.")
+
+        proposed_json = json.dumps(parsed_entries, ensure_ascii=False)
+        diff_json = json.dumps(diff, ensure_ascii=False)
+        existing_req = conn.execute(
+            """
+            SELECT id FROM OrderUpdateRequest
+            WHERE order_id = ? AND status = 'pending'
+            ORDER BY id DESC
+            LIMIT 1;
+            """,
+            (order.id,),
+        ).fetchone()
+        if existing_req is not None:
+            update_id = existing_req["id"]
+            conn.execute(
+                """
+                UPDATE OrderUpdateRequest
+                SET waiter_id = ?,
+                    proposed_items_json = ?,
+                    diff_json = ?,
+                    created_at = CURRENT_TIMESTAMP
+                WHERE id = ?;
+                """,
+                (actor_user_id or order.waiter_id, proposed_json, diff_json, update_id),
+            )
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO OrderUpdateRequest (order_id, waiter_id, proposed_items_json, diff_json, status)
+                VALUES (?, ?, ?, ?, 'pending');
+                """,
+                (order.id, actor_user_id or order.waiter_id, proposed_json, diff_json),
+            )
+            update_id = cur.lastrowid
+
+        added_count = len(diff["added"])
+        cancelled_count = len(diff["cancelled"])
+        note_changed_count = len(diff["note_changed"])
+        parts: List[str] = []
+        if added_count:
+            parts.append(f"+{added_count} thêm")
+        if cancelled_count:
+            parts.append(f"{cancelled_count} huỷ")
+        if note_changed_count:
+            parts.append(f"{note_changed_count} sửa/làm lại")
+
+        NotificationService.notify(
+            conn,
+            "head_chef",
+            "order_updated",
+            {
+                "order_id": order.id,
+                "order_code": order_code,
+                "table_no": order.table_no,
+                "update_request_id": update_id,
+                "mode": "update_requested",
+                "diff_summary": {
+                    "added_count": added_count,
+                    "cancelled_count": cancelled_count,
+                    "note_changed_count": note_changed_count,
+                },
+                "message": (
+                    f"Yêu cầu cập nhật {order_code} • {order.table_no}: "
+                    + ", ".join(parts)
+                ),
+            },
+            commit=False,
+        )
+
+        if commit:
+            conn.commit()
+        update_request = StationRoutingService.get_order_update(conn, update_id)
+        update_request.pop("order_waiter_id", None)
+        return {"mode": "update_requested", "update_request": update_request}
+
     # Alias camelCase khớp sơ đồ lớp tài liệu thiết kế (Phần VI mục 2)
     createOrder = create_order
     confirmOrder = confirm_order
+    updateOrder = update_order
 
 
 class OrderItemInput(BaseModel):
@@ -471,6 +768,29 @@ class OrderCreateRequest(BaseModel):
 
     table_no: str = Field(..., min_length=1, description="Tên bàn ăn (ví dụ: Bàn 03)")
     items: List[OrderItemInput] = Field(..., min_length=1, description="Danh sách món gọi")
+
+
+class OrderUpdateItemInput(BaseModel):
+    """Dòng món khi Waiter cập nhật đơn hàng đã tạo (PB-21)."""
+
+    order_item_id: Optional[int] = Field(
+        default=None,
+        gt=0,
+        description="ID dòng món cũ (bỏ trống nếu là món thêm mới)",
+    )
+    menu_item_id: int = Field(..., gt=0, description="ID món ăn trong MenuItem")
+    quantity: int = Field(..., gt=0, description="Số lượng suất gọi (> 0)")
+    note: Optional[str] = Field(default=None, description="Ghi chú chế biến cho món")
+    cancel: bool = Field(default=False, description="Đánh dấu yêu cầu huỷ dòng món cũ")
+    rework: bool = Field(default=False, description="Đánh dấu yêu cầu làm lại dòng món cũ")
+
+
+class OrderUpdateRequestBody(BaseModel):
+    """Payload cập nhật đơn hàng (PUT /api/orders/{order_id})."""
+
+    items: List[OrderUpdateItemInput] = Field(
+        ..., min_length=1, description="Danh sách món đề xuất sau cập nhật"
+    )
 
 
 router = APIRouter(prefix="/api/orders", tags=["Orders"])
@@ -561,5 +881,40 @@ def confirm_order_endpoint(
     except OrderNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     except (OrderRoutingError, InvalidOrderError, InvalidStateTransitionError) as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@router.put("/{order_id}")
+def update_order_endpoint(
+    order_id: int,
+    body: OrderUpdateRequestBody,
+    current_user: User = Depends(require_waiter),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """Kịch bản A2 & 3.2 (PB-21): Waiter cập nhật đơn hàng (ghi đè hoặc tạo OrderUpdateRequest)."""
+    try:
+        order = Order.get_by_id(db, order_id)
+        if order.waiter_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Bạn không có quyền cập nhật đơn hàng của nhân viên phục vụ khác.",
+            )
+        return OrderController.update_order(
+            db,
+            order_id,
+            body.items,
+            actor_user_id=current_user.id,
+        )
+    except OrderNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except SoldOutMenuItemsError as exc:
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={
+                "detail": str(exc),
+                "sold_out_item_ids": exc.sold_out_item_ids,
+            },
+        )
+    except (InvalidOrderError, OrderRoutingError) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 

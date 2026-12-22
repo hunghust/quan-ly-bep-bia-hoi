@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS BomLine (
     menu_item_id INTEGER NOT NULL,
     ingredient_id INTEGER NOT NULL,
     qty_per_serving REAL NOT NULL CHECK(qty_per_serving > 0),
+    updated_at DATETIME,
     UNIQUE(menu_item_id, ingredient_id), -- Một nguyên liệu không trùng 2 lần trong cùng công thức
     FOREIGN KEY (menu_item_id) REFERENCES MenuItem(id) ON DELETE CASCADE,
     FOREIGN KEY (ingredient_id) REFERENCES Ingredient(id) ON DELETE CASCADE
