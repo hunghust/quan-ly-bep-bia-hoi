@@ -10,7 +10,10 @@ from auth_controller import router as auth_router
 from menu_controller import router as menu_router
 from order_controller import router as order_router
 from kitchen_controller import router as kitchen_router
-from station_routing_service import router as routing_router
+from station_routing_service import (
+    order_updates_router,
+    router as routing_router,
+)
 
 
 @asynccontextmanager
@@ -130,4 +133,5 @@ app.include_router(menu_router)
 app.include_router(order_router)
 app.include_router(kitchen_router)
 app.include_router(routing_router)
+app.include_router(order_updates_router)
 
