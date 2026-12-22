@@ -4,6 +4,7 @@ import LoginScreen from './components/LoginScreen';
 import WaiterOrderScreen from './components/WaiterOrderScreen';
 import WaiterReadyScreen from './components/WaiterReadyScreen';
 import HeadChefPendingScreen from './components/HeadChefPendingScreen';
+import HeadChefUpdatesScreen from './components/HeadChefUpdatesScreen';
 import ChefStationOverviewScreen from './components/ChefStationOverviewScreen';
 import HeadChefMenuScreen from './components/HeadChefMenuScreen';
 import LineCookKdsScreen from './components/LineCookKdsScreen';
@@ -299,9 +300,13 @@ export default function App() {
         />
       )}
 
-      {/* Waiter: Món sẵn sàng cần bưng (PB-18 / MH-W2) */}
+      {/* Waiter: Đơn & Món sẵn sàng cần bưng (PB-18, PB-22 / MH-W2) */}
       {activePage === 'waiter_ready' && (
         <WaiterReadyScreen
+          menuItems={menuItems}
+          stations={stations}
+          notifications={notifications}
+          onRefreshMenu={refreshMenuItems}
           onStatusMessage={setStatusMessage}
           onAuthExpired={forceToLogin}
         />
@@ -311,6 +316,16 @@ export default function App() {
       {activePage === 'chef_pending' && (
         <HeadChefPendingScreen
           menuItems={menuItems}
+          stations={stations}
+          onStatusMessage={setStatusMessage}
+          onSelectPage={handleSelectPage}
+          onAuthExpired={forceToLogin}
+        />
+      )}
+
+      {/* Bếp trưởng: Xác nhận cập nhật order (PB-30 / MH-B3) */}
+      {activePage === 'chef_updates' && (
+        <HeadChefUpdatesScreen
           stations={stations}
           onStatusMessage={setStatusMessage}
           onSelectPage={handleSelectPage}
