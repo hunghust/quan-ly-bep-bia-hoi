@@ -188,6 +188,38 @@ export function confirmOrder(orderId) {
 }
 
 // ============================================================================
+// Cập nhật Order & Duyệt Diff (PB-21, PB-22, PB-26..PB-30)
+// ============================================================================
+export function getMyOrders() {
+  return request('/api/orders?mine=true');
+}
+
+export function updateOrder(orderId, items) {
+  return request(`/api/orders/${orderId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ items }),
+  });
+}
+
+export function getOrderUpdates({ status, orderId } = {}) {
+  const params = new URLSearchParams();
+  if (status) params.set('status', status);
+  if (orderId != null) params.set('order_id', String(orderId));
+  const qs = params.toString();
+  return request(`/api/order-updates${qs ? `?${qs}` : ''}`);
+}
+
+export function getOrderUpdate(updateId) {
+  return request(`/api/order-updates/${updateId}`);
+}
+
+export function applyOrderUpdate(updateId) {
+  return request(`/api/order-updates/${updateId}/apply`, {
+    method: 'PUT',
+  });
+}
+
+// ============================================================================
 // Tiến độ chế biến tại trạm & Bưng món (PB-15..PB-18 - KitchenController thật)
 // ============================================================================
 export function getStationItems(stationId) {

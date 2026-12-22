@@ -159,13 +159,22 @@ export default function HeadChefPendingScreen({
             {refreshing ? 'Đang làm mới...' : 'Làm mới ngay'}
           </button>
           {onSelectPage && (
-            <button
-              type="button"
-              onClick={() => onSelectPage('chef_board')}
-              className="min-h-[44px] px-4 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs sm:text-sm font-bold text-amber-900 cursor-pointer"
-            >
-              Xem sơ đồ trạm →
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => onSelectPage('chef_updates')}
+                className="min-h-[44px] px-4 rounded-xl border border-sky-300 bg-sky-50 hover:bg-sky-100 text-xs sm:text-sm font-bold text-sky-900 cursor-pointer"
+              >
+                Yêu cầu cập nhật →
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectPage('chef_board')}
+                className="min-h-[44px] px-4 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-xs sm:text-sm font-bold text-amber-900 cursor-pointer"
+              >
+                Xem sơ đồ trạm →
+              </button>
+            </>
           )}
         </div>
       </div>
