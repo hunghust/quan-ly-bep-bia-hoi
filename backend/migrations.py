@@ -31,6 +31,7 @@ MIGRATION_TABLES_SQL: List[str] = [
         menu_item_id INTEGER NOT NULL,
         ingredient_id INTEGER NOT NULL,
         qty_per_serving REAL NOT NULL CHECK(qty_per_serving > 0),
+        updated_at DATETIME,
         UNIQUE(menu_item_id, ingredient_id),
         FOREIGN KEY (menu_item_id) REFERENCES MenuItem(id) ON DELETE CASCADE,
         FOREIGN KEY (ingredient_id) REFERENCES Ingredient(id) ON DELETE CASCADE
@@ -112,6 +113,11 @@ def _list_user_tables(conn: sqlite3.Connection) -> Set[str]:
     return {row[0] for row in rows}
 
 
+def _table_columns(conn: sqlite3.Connection, table_name: str) -> Set[str]:
+    rows = conn.execute(f'PRAGMA table_info("{table_name}");').fetchall()
+    return {row[1] for row in rows}
+
+
 def run_migrations(conn: sqlite3.Connection, *, commit: bool = True) -> Dict[str, Any]:
     """Thực thi idempotent toàn bộ schema migration Sprint 2 trên kết nối SQLite hiện có."""
     conn.execute("PRAGMA foreign_keys = ON;")
@@ -119,6 +125,14 @@ def run_migrations(conn: sqlite3.Connection, *, commit: bool = True) -> Dict[str
 
     for stmt in MIGRATION_TABLES_SQL:
         conn.execute(stmt)
+
+    # PB-33: Bổ sung cột updated_at cho BomLine trên các CSDL đã tạo trước đó
+    added_columns: List[str] = []
+    if "updated_at" not in _table_columns(conn, "BomLine"):
+        conn.execute("ALTER TABLE BomLine ADD COLUMN updated_at DATETIME;")
+        conn.execute("DROP VIEW IF EXISTS bom_lines;")
+        added_columns.append("BomLine.updated_at")
+
     for stmt in MIGRATION_VIEWS_AND_INDEXES_SQL:
         conn.execute(stmt)
 
@@ -129,9 +143,10 @@ def run_migrations(conn: sqlite3.Connection, *, commit: bool = True) -> Dict[str
     created_tables = sorted(after_tables - before_tables)
     return {
         "created_tables": created_tables,
+        "added_columns": added_columns,
         "existing_tables": sorted(before_tables),
         "total_tables": len(after_tables),
-        "applied": len(created_tables) > 0,
+        "applied": bool(created_tables or added_columns),
     }
 
 

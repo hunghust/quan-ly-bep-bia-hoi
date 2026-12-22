@@ -14,6 +14,7 @@ from station_routing_service import (
     order_updates_router,
     router as routing_router,
 )
+from inventory_service import bom_router, ingredients_router
 
 
 @asynccontextmanager
@@ -134,4 +135,6 @@ app.include_router(order_router)
 app.include_router(kitchen_router)
 app.include_router(routing_router)
 app.include_router(order_updates_router)
+app.include_router(ingredients_router)
+app.include_router(bom_router)
 

@@ -7,6 +7,8 @@ import HeadChefPendingScreen from './components/HeadChefPendingScreen';
 import HeadChefUpdatesScreen from './components/HeadChefUpdatesScreen';
 import ChefStationOverviewScreen from './components/ChefStationOverviewScreen';
 import HeadChefMenuScreen from './components/HeadChefMenuScreen';
+import HeadChefIngredientsScreen from './components/HeadChefIngredientsScreen';
+import HeadChefBomScreen from './components/HeadChefBomScreen';
 import LineCookKdsScreen from './components/LineCookKdsScreen';
 import {
   getDefaultPageForRole,
@@ -348,6 +350,24 @@ export default function App() {
           stations={stations}
           onMenuMutated={refreshMenuItems}
           onStatusMessage={setStatusMessage}
+          onAuthExpired={forceToLogin}
+        />
+      )}
+
+      {/* Bếp trưởng: Danh mục nguyên liệu kho (PB-32 / MH-B5) */}
+      {activePage === 'chef_ingredients' && (
+        <HeadChefIngredientsScreen
+          onStatusMessage={setStatusMessage}
+          onSelectPage={handleSelectPage}
+          onAuthExpired={forceToLogin}
+        />
+      )}
+
+      {/* Bếp trưởng: Khai báo công thức định mức BOM (PB-33 / MH-B6) */}
+      {activePage === 'chef_bom' && (
+        <HeadChefBomScreen
+          onStatusMessage={setStatusMessage}
+          onSelectPage={handleSelectPage}
           onAuthExpired={forceToLogin}
         />
       )}

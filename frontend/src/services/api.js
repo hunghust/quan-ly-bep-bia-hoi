@@ -220,6 +220,51 @@ export function applyOrderUpdate(updateId) {
 }
 
 // ============================================================================
+// Nguyên liệu kho & Định mức BOM (PB-32, PB-33 - InventoryService thật)
+// ============================================================================
+export function getIngredients({ search } = {}) {
+  const params = new URLSearchParams();
+  if (search && search.trim()) params.set('search', search.trim());
+  const qs = params.toString();
+  return request(`/api/ingredients${qs ? `?${qs}` : ''}`);
+}
+
+export function createIngredient(payload) {
+  return request('/api/ingredients', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateIngredient(ingredientId, payload) {
+  return request(`/api/ingredients/${ingredientId}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteIngredient(ingredientId) {
+  return request(`/api/ingredients/${ingredientId}`, {
+    method: 'DELETE',
+  });
+}
+
+export function getBomOverview() {
+  return request('/api/bom');
+}
+
+export function getDishBom(menuItemId) {
+  return request(`/api/bom/${menuItemId}`);
+}
+
+export function saveDishBom(menuItemId, lines) {
+  return request(`/api/bom/${menuItemId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ lines }),
+  });
+}
+
+// ============================================================================
 // Tiến độ chế biến tại trạm & Bưng món (PB-15..PB-18 - KitchenController thật)
 // ============================================================================
 export function getStationItems(stationId) {
