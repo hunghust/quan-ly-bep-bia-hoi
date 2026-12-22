@@ -318,10 +318,11 @@ export default function App() {
         />
       )}
 
-      {/* Bếp trưởng: Sơ đồ trạm bếp (PB-16 / MH-B2) */}
+      {/* Bếp trưởng: Sơ đồ trạm bếp (PB-16, PB-23, PB-25 / MH-B2) */}
       {activePage === 'chef_board' && (
         <ChefStationOverviewScreen
           stations={stations}
+          onStatusMessage={setStatusMessage}
           onAuthExpired={forceToLogin}
         />
       )}

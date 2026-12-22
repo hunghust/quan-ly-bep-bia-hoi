@@ -194,6 +194,10 @@ export function getStationItems(stationId) {
   return request(`/api/stations/${encodeURIComponent(stationId)}/items`);
 }
 
+export function getStationsBoard() {
+  return request('/api/stations/board');
+}
+
 export function getReadyItems() {
   return request('/api/order-items/ready');
 }
@@ -202,5 +206,22 @@ export function changeItemStatus(itemId, status) {
   return request(`/api/order-items/${itemId}/status`, {
     method: 'PUT',
     body: JSON.stringify({ status }),
+  });
+}
+
+// ============================================================================
+// Điều chuyển món giữa các trạm (PB-24, PB-25 - StationRoutingService thật)
+// ============================================================================
+export function reassignOrderItems(reassignments) {
+  return request('/api/order-items/reassign', {
+    method: 'PUT',
+    body: JSON.stringify({ reassignments }),
+  });
+}
+
+export function reassignOrderItem(itemId, stationId) {
+  return request(`/api/order-items/${itemId}/reassign`, {
+    method: 'PUT',
+    body: JSON.stringify({ station_id: stationId }),
   });
 }

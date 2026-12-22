@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import DishCard from './DishCard';
-import { changeItemStatus, getStationItems } from '../services/api';
+import { changeItemStatus, getStationItems, getStoredToken } from '../services/api';
 import {
   formatElapsedSince,
   formatOrderClock,
@@ -8,6 +8,12 @@ import {
 } from '../utils/time';
 
 const KDS_POLL_MS = 2500;
+
+function buildKdsSignature(list) {
+  return (list || [])
+    .map((i) => `${i.id}-${i.status}-${i.station_id}-${i.started_at || ''}-${i.ready_at || ''}-${i.overdue_alerted}`)
+    .join('|');
+}
 
 /**
  * Màn hình Đầu bếp trạm (KDS) — PB-15, PB-16, PB-17 (MH-K1, UC05 kịch bản 5.1 & 5.2).
@@ -30,19 +36,21 @@ export default function LineCookKdsScreen({
   const [nowTick, setNowTick] = useState(() => Date.now());
 
   const loadStationItems = useCallback(
-    async ({ manual = false } = {}) => {
-      if (!stationId) {
-        setLoadingInitial(false);
+    async ({ manual = false, isCancelled = () => false } = {}) => {
+      if (!stationId || !getStoredToken()) {
+        if (!isCancelled()) setLoadingInitial(false);
         return;
       }
       if (manual) setRefreshing(true);
       try {
         const rows = await getStationItems(stationId);
-        if (Array.isArray(rows)) {
-          setItems(rows);
-        }
+        if (isCancelled() || !getStoredToken() || !Array.isArray(rows)) return;
+        setItems((prev) =>
+          buildKdsSignature(prev) === buildKdsSignature(rows) ? prev : rows
+        );
         setErrorMessage('');
       } catch (err) {
+        if (isCancelled()) return;
         if (err?.status === 401) {
           onAuthExpired?.();
           return;
@@ -51,25 +59,32 @@ export default function LineCookKdsScreen({
           setErrorMessage(err?.message || 'Không thể tải danh sách món của trạm.');
         }
       } finally {
-        setLoadingInitial(false);
-        setRefreshing(false);
+        if (!isCancelled()) {
+          setLoadingInitial(false);
+          setRefreshing(false);
+        }
       }
     },
     [stationId, onAuthExpired]
   );
 
-  // Polling danh sách món của trạm mỗi 2.5 giây (R11)
+  // Polling tuần tự mỗi 2.5 giây (R11) & bỏ qua re-render nếu dữ liệu không đổi
   useEffect(() => {
-    let active = true;
+    let cancelled = false;
+    let timerId = null;
+
     async function poll() {
-      if (!active) return;
-      await loadStationItems();
+      if (cancelled || !getStoredToken()) return;
+      await loadStationItems({ isCancelled: () => cancelled });
+      if (!cancelled && getStoredToken()) {
+        timerId = window.setTimeout(poll, KDS_POLL_MS);
+      }
     }
+
     poll();
-    const timerId = window.setInterval(poll, KDS_POLL_MS);
     return () => {
-      active = false;
-      window.clearInterval(timerId);
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
     };
   }, [loadStationItems]);
 
