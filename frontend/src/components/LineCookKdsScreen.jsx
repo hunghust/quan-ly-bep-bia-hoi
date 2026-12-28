@@ -94,18 +94,30 @@ export default function LineCookKdsScreen({
     return () => window.clearInterval(tickId);
   }, []);
 
+  const overdueItems = useMemo(() => {
+    return items.filter((item) => {
+      if (item.status !== 'cooking') return false;
+      const countdown = getCookingCountdownInfo(item.started_at, nowTick);
+      return Boolean(item.overdue_alerted) || countdown.isOverdue;
+    });
+  }, [items, nowTick]);
+
   const counts = useMemo(() => {
-    const acc = { pending: 0, cooking: 0, ready: 0 };
+    const acc = { pending: 0, cooking: 0, ready: 0, overdue: overdueItems.length };
     for (const item of items) {
       if (acc[item.status] !== undefined) acc[item.status] += 1;
     }
     return acc;
-  }, [items]);
+  }, [items, overdueItems.length]);
 
   const visibleItems = useMemo(() => {
     if (statusFilter === 'ALL') return items;
+    if (statusFilter === 'overdue') {
+      const overdueIds = new Set(overdueItems.map((it) => it.id));
+      return items.filter((item) => overdueIds.has(item.id));
+    }
     return items.filter((item) => item.status === statusFilter);
-  }, [items, statusFilter]);
+  }, [items, statusFilter, overdueItems]);
 
   async function handleTransition(item, nextStatus) {
     if (updatingItemId !== null) return;
@@ -188,8 +200,49 @@ export default function LineCookKdsScreen({
               {tab.label}
             </button>
           ))}
+          {counts.overdue > 0 && (
+            <button
+              type="button"
+              onClick={() => setStatusFilter('overdue')}
+              className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-extrabold transition cursor-pointer tabular-nums border ${
+                statusFilter === 'overdue'
+                  ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
+                  : 'bg-rose-100 text-rose-900 border-rose-300 hover:bg-rose-200 animate-pulse'
+              }`}
+            >
+              ⚠ Quá giờ ({counts.overdue})
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Cảnh báo nổi bật món đang nấu quá 10 phút (PB-35 / R07) */}
+      {overdueItems.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-rose-50 border-2 border-rose-500 px-4 py-3.5 text-sm text-rose-950 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+        >
+          <div className="space-y-0.5">
+            <p className="font-extrabold text-rose-900">
+              ⚠ Có {overdueItems.length} món đang quá 10 phút tại trạm — ưu tiên hoàn thành ngay!
+            </p>
+            <p className="text-xs sm:text-sm text-rose-900">
+              {overdueItems
+                .map((it) => `${it.table_no} (${it.dish_name} ×${it.quantity})`)
+                .join(' • ')}
+            </p>
+          </div>
+          {statusFilter !== 'overdue' && (
+            <button
+              type="button"
+              onClick={() => setStatusFilter('overdue')}
+              className="min-h-[38px] px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shrink-0 cursor-pointer self-start sm:self-auto"
+            >
+              Lọc món quá giờ
+            </button>
+          )}
+        </div>
+      )}
 
       {errorMessage && (
         <div

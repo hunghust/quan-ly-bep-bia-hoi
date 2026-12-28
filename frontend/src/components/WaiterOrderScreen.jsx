@@ -163,6 +163,12 @@ export default function WaiterOrderScreen({
 
   async function handleConfirmSendOrder() {
     if (!selectedTable || cart.length === 0) return;
+    if (soldOutInCartIds.size > 0) {
+      setReviewOpen(false);
+      setFormError('Trong giỏ đang có món vừa hết hàng. Vui lòng xoá các món được đánh dấu đỏ trước khi gửi (R03).');
+      return;
+    }
+
     setSubmitting(true);
     setFormError('');
 
@@ -525,20 +531,41 @@ export default function WaiterOrderScreen({
         onCancel={() => !submitting && setReviewOpen(false)}
         onConfirm={handleConfirmSendOrder}
       >
-        <div className="rounded-xl bg-stone-50 border border-stone-200 divide-y divide-stone-200 max-h-60 overflow-y-auto">
-          {cart.map((entry) => (
-            <div key={entry.menu_item_id} className="px-3.5 py-2.5 text-sm">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-bold text-stone-900">{entry.name}</span>
-                <span className="font-extrabold text-amber-800 shrink-0 tabular-nums">
-                  ×{entry.quantity}
-                </span>
-              </div>
-              {entry.note.trim() && (
-                <p className="text-xs text-amber-900 mt-0.5">Ghi chú: {entry.note.trim()}</p>
-              )}
+        <div className="space-y-3">
+          {soldOutInCartIds.size > 0 && (
+            <div
+              role="alert"
+              className="rounded-xl bg-rose-50 border border-rose-300 px-3.5 py-2.5 text-xs sm:text-sm text-rose-900 font-semibold"
+            >
+              Có món trong đơn vừa bị báo hết hàng (đánh dấu đỏ bên dưới). Hãy bấm &quot;Chỉnh sửa lại&quot; để xoá khỏi giỏ trước khi gửi (R03).
             </div>
-          ))}
+          )}
+          <div className="rounded-xl bg-stone-50 border border-stone-200 divide-y divide-stone-200 max-h-60 overflow-y-auto">
+            {cart.map((entry) => {
+              const isRowSoldOut = soldOutInCartIds.has(entry.menu_item_id);
+              return (
+                <div
+                  key={entry.menu_item_id}
+                  className={`px-3.5 py-2.5 text-sm ${isRowSoldOut ? 'bg-rose-50/80' : ''}`}
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className={`font-bold ${isRowSoldOut ? 'text-rose-800 line-through' : 'text-stone-900'}`}>
+                      {entry.name}
+                    </span>
+                    <span className="font-extrabold text-amber-800 shrink-0 tabular-nums">
+                      ×{entry.quantity}
+                    </span>
+                  </div>
+                  {isRowSoldOut && (
+                    <p className="text-xs font-bold text-rose-700 mt-0.5">Đã hết hàng (R03)</p>
+                  )}
+                  {entry.note.trim() && (
+                    <p className="text-xs text-amber-900 mt-0.5">Ghi chú: {entry.note.trim()}</p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
       </ConfirmModal>
     </div>

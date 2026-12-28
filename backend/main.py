@@ -15,14 +15,18 @@ from station_routing_service import (
     router as routing_router,
 )
 from inventory_service import bom_router, ingredients_router
+from overdue_scheduler import overdue_scheduler
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Khởi động: Kiểm tra & tạo CSDL nếu chưa có
+    # Khởi động: Kiểm tra & tạo CSDL nếu chưa có, sau đó chạy tác vụ nền cảnh báo quá giờ (PB-34)
     init_db()
-    yield
-    # Tắt ứng dụng: cleanup nếu cần
+    overdue_scheduler.start()
+    try:
+        yield
+    finally:
+        await overdue_scheduler.stop()
 
 
 app = FastAPI(

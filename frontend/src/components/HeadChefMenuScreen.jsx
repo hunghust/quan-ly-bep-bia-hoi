@@ -4,12 +4,13 @@ import {
   createMenuItem,
   getAdminMenuItems,
   setMenuItemActive,
+  setMenuItemSoldOut,
   updateMenuItem,
 } from '../services/api';
 
 /**
- * Màn hình Bếp trưởng: Quản lý thực đơn (PB-20 / MH-B4 - UC02 Kịch bản 2.1).
- * Cho phép thêm món mới, sửa thông tin món, chọn trạm mặc định, ẩn hoặc khôi phục món.
+ * Màn hình Bếp trưởng: Quản lý thực đơn (PB-20, PB-37 / MH-B4 - UC02 kịch bản 2.1, 2.2, 2.3).
+ * Cho phép thêm món mới, sửa thông tin món, chọn trạm mặc định, báo hết/mở bán lại và ẩn/khôi phục món.
  */
 export default function HeadChefMenuScreen({
   stations = [],
@@ -37,6 +38,10 @@ export default function HeadChefMenuScreen({
   // State modal xác nhận ẩn/hiện món
   const [toggleTarget, setToggleTarget] = useState(null);
   const [toggling, setToggling] = useState(false);
+
+  // State modal xác nhận hết hàng / mở bán lại (PB-37)
+  const [soldOutTarget, setSoldOutTarget] = useState(null);
+  const [togglingSoldOut, setTogglingSoldOut] = useState(false);
 
   const loadMenu = useCallback(
     async (isCancelled = () => false) => {
@@ -77,9 +82,11 @@ export default function HeadChefMenuScreen({
 
   const counts = useMemo(() => {
     const activeCount = items.filter((i) => i.active).length;
+    const soldOutCount = items.filter((i) => i.active && i.is_sold_out).length;
     return {
       total: items.length,
       active: activeCount,
+      soldOut: soldOutCount,
       inactive: items.length - activeCount,
     };
   }, [items]);
@@ -88,6 +95,7 @@ export default function HeadChefMenuScreen({
     const query = searchQuery.trim().toLowerCase();
     return items.filter((item) => {
       if (visibilityFilter === 'ACTIVE' && !item.active) return false;
+      if (visibilityFilter === 'SOLD_OUT' && !(item.active && item.is_sold_out)) return false;
       if (visibilityFilter === 'INACTIVE' && item.active) return false;
       if (stationFilter !== 'ALL' && item.default_station_id !== stationFilter) return false;
       if (query && !item.name.toLowerCase().includes(query)) return false;
@@ -192,6 +200,34 @@ export default function HeadChefMenuScreen({
     }
   }
 
+  async function handleConfirmToggleSoldOut() {
+    if (!soldOutTarget) return;
+    setTogglingSoldOut(true);
+    setErrorMessage('');
+
+    const nextSoldOut = !soldOutTarget.is_sold_out;
+    try {
+      const updated = await setMenuItemSoldOut(soldOutTarget.id, nextSoldOut);
+      setSoldOutTarget(null);
+      await loadMenu();
+      onMenuMutated?.();
+      onStatusMessage?.(
+        nextSoldOut
+          ? `Đã báo Hết hàng món "${updated.name}" — màn hình Waiter sẽ khóa chọn trong 5 giây (R03).`
+          : `Đã Mở bán lại món "${updated.name}" — Waiter có thể gọi món trở lại.`
+      );
+    } catch (err) {
+      setSoldOutTarget(null);
+      if (err?.status === 401) {
+        onAuthExpired?.();
+        return;
+      }
+      setErrorMessage(err?.message || 'Không thể cập nhật tình trạng bán của món.');
+    } finally {
+      setTogglingSoldOut(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* Đầu trang & Nút thêm món */}
@@ -205,9 +241,14 @@ export default function HeadChefMenuScreen({
               <span className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 tabular-nums">
                 {counts.active} đang bán • {counts.inactive} đã ẩn
               </span>
+              {counts.soldOut > 0 && (
+                <span className="text-xs font-extrabold px-2.5 py-1 rounded-full bg-rose-100 text-rose-900 border border-rose-300 tabular-nums">
+                  {counts.soldOut} hết hàng
+                </span>
+              )}
             </div>
             <p className="text-sm text-stone-600 mt-0.5">
-              Thêm mới, chỉnh sửa thông tin, chọn trạm mặc định hoặc ẩn các món tạm ngưng khỏi thực đơn Waiter.
+              Thêm mới, chỉnh sửa thông tin, báo hết hàng / mở lại món hoặc ẩn các món tạm ngưng khỏi thực đơn Waiter.
             </p>
           </div>
 
@@ -238,6 +279,7 @@ export default function HeadChefMenuScreen({
           <div className="flex flex-wrap gap-2">
             {[
               { id: 'ACTIVE', label: `Đang hiện (${counts.active})` },
+              { id: 'SOLD_OUT', label: `Hết hàng (${counts.soldOut})` },
               { id: 'INACTIVE', label: `Đã ẩn (${counts.inactive})` },
               { id: 'ALL', label: `Tất cả (${counts.total})` },
             ].map((tab) => (
@@ -312,9 +354,11 @@ export default function HeadChefMenuScreen({
             <article
               key={item.id}
               className={`rounded-2xl border p-4 sm:p-5 flex flex-col justify-between gap-4 transition ${
-                item.active
-                  ? 'bg-white border-stone-200 shadow-2xs'
-                  : 'bg-stone-100 border-stone-300 opacity-85'
+                !item.active
+                  ? 'bg-stone-100 border-stone-300 opacity-85'
+                  : item.is_sold_out
+                    ? 'bg-rose-50/40 border-rose-300 shadow-2xs'
+                    : 'bg-white border-stone-200 shadow-2xs'
               }`}
             >
               <div className="space-y-2.5">
@@ -347,25 +391,41 @@ export default function HeadChefMenuScreen({
                 </p>
               </div>
 
-              <div className="pt-3 border-t border-stone-200 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => openEditModal(item)}
-                  className="min-h-[44px] flex-1 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-stone-800 font-bold text-sm cursor-pointer"
-                >
-                  Sửa món
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setToggleTarget(item)}
-                  className={`min-h-[44px] flex-1 rounded-xl font-bold text-sm cursor-pointer ${
-                    item.active
-                      ? 'bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700'
-                      : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                  }`}
-                >
-                  {item.active ? 'Ẩn món' : 'Hiện lại món'}
-                </button>
+              <div className="pt-3 border-t border-stone-200 space-y-2">
+                {item.active && (
+                  <button
+                    type="button"
+                    onClick={() => setSoldOutTarget(item)}
+                    className={`min-h-[44px] w-full rounded-xl font-extrabold text-sm cursor-pointer transition ${
+                      item.is_sold_out
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                        : 'bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950'
+                    }`}
+                  >
+                    {item.is_sold_out ? '✓ Mở lại món' : 'Hết hàng'}
+                  </button>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(item)}
+                    className="min-h-[44px] flex-1 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-stone-800 font-bold text-sm cursor-pointer"
+                  >
+                    Sửa món
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setToggleTarget(item)}
+                    className={`min-h-[44px] flex-1 rounded-xl font-bold text-sm cursor-pointer ${
+                      item.active
+                        ? 'bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700'
+                        : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    }`}
+                  >
+                    {item.active ? 'Ẩn món' : 'Hiện lại món'}
+                  </button>
+                </div>
               </div>
             </article>
           ))}
@@ -496,6 +556,23 @@ export default function HeadChefMenuScreen({
         loading={toggling}
         onCancel={() => !toggling && setToggleTarget(null)}
         onConfirm={handleConfirmToggleActive}
+      />
+
+      {/* Modal xác nhận Báo hết hàng / Mở lại món (PB-37 / R03) */}
+      <ConfirmModal
+        open={Boolean(soldOutTarget)}
+        title={soldOutTarget?.is_sold_out ? 'Xác nhận mở bán lại món' : 'Xác nhận báo hết hàng'}
+        message={
+          soldOutTarget?.is_sold_out
+            ? `Mở bán lại món "${soldOutTarget?.name}" để nhân viên phục vụ có thể chọn lại ngay?`
+            : `Đánh dấu "${soldOutTarget?.name}" đã hết hàng? Waiter sẽ bị khóa chọn món này, còn các order đã xác nhận trước đó không bị ảnh hưởng (R03).`
+        }
+        confirmText={soldOutTarget?.is_sold_out ? 'Mở lại món' : 'Báo hết hàng'}
+        cancelText="Huỷ bỏ"
+        variant={soldOutTarget?.is_sold_out ? 'success' : 'danger'}
+        loading={togglingSoldOut}
+        onCancel={() => !togglingSoldOut && setSoldOutTarget(null)}
+        onConfirm={handleConfirmToggleSoldOut}
       />
     </div>
   );
