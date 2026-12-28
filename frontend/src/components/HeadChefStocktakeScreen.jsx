@@ -414,6 +414,8 @@ export default function HeadChefStocktakeScreen({
                         </p>
                       </div>
                       <input
+                        id={`stocktake-mobile-input-${ing.id}`}
+                        name={`counted-mobile-${ing.id}`}
                         type="number"
                         min="0"
                         step="any"
@@ -493,9 +495,9 @@ export default function HeadChefStocktakeScreen({
                         <td className="py-2.5 px-3 text-right tabular-nums font-bold text-stone-900">
                           {formatQty(r.counted_qty)}
                         </td>
-                        <td className="py-2.5 px-3 text-right">
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
                           <span
-                            className={`inline-block text-xs font-extrabold px-2 py-0.5 rounded border tabular-nums ${diffBadgeClass(
+                            className={`inline-block whitespace-nowrap text-xs font-extrabold px-2 py-0.5 rounded border tabular-nums ${diffBadgeClass(
                               r.diff
                             )}`}
                           >
@@ -628,9 +630,9 @@ export default function HeadChefStocktakeScreen({
                           <td className="py-2.5 px-3 text-right tabular-nums font-bold text-stone-900">
                             {formatQty(ln.counted_qty)}
                           </td>
-                          <td className="py-2.5 px-3 text-right">
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap">
                             <span
-                              className={`inline-block text-xs font-extrabold px-2 py-0.5 rounded border tabular-nums ${diffBadgeClass(
+                              className={`inline-block whitespace-nowrap text-xs font-extrabold px-2 py-0.5 rounded border tabular-nums ${diffBadgeClass(
                                 ln.diff
                               )}`}
                             >
