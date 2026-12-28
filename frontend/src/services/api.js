@@ -94,6 +94,11 @@ export const setMenuItemActive = (menuItemId, active) =>
     method: 'PATCH',
     body: JSON.stringify({ active: Boolean(active) }),
   });
+export const setMenuItemSoldOut = (menuItemId, isSoldOut) =>
+  request(`/api/menu-items/${menuItemId}/sold-out`, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_sold_out: Boolean(isSoldOut) }),
+  });
 export const getUsers = () => request('/api/users');
 
 // ============================================================================
