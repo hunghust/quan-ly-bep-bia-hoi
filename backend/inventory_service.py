@@ -327,6 +327,203 @@ class InventoryService:
         return {"deleted": True, "id": ingredient_id, "name": existing["name"]}
 
     @classmethod
+    def _get_movement_by_id(cls, conn: sqlite3.Connection, movement_id: int) -> Dict[str, Any]:
+        row = conn.execute(
+            """
+            SELECT sm.id, sm.ingredient_id, i.name AS ingredient_name, i.unit,
+                   sm.type, sm.qty_delta, sm.order_item_id, sm.by_user_id,
+                   u.full_name AS by_user_name, sm.note, sm.at
+            FROM StockMovement sm
+            JOIN Ingredient i ON i.id = sm.ingredient_id
+            LEFT JOIN "User" u ON u.id = sm.by_user_id
+            WHERE sm.id = ?;
+            """,
+            (movement_id,),
+        ).fetchone()
+        if row is None:
+            raise InventoryNotFoundError(f"Không tìm thấy bản ghi biến động kho #{movement_id}.")
+        return {
+            "id": row["id"],
+            "ingredient_id": row["ingredient_id"],
+            "ingredient_name": row["ingredient_name"],
+            "unit": row["unit"],
+            "type": row["type"],
+            "qty_delta": round(float(row["qty_delta"]), 4),
+            "order_item_id": row["order_item_id"],
+            "by_user_id": row["by_user_id"],
+            "by_user_name": row["by_user_name"],
+            "note": row["note"],
+            "at": row["at"],
+        }
+
+    @classmethod
+    def list_ingredient_movements(
+        cls,
+        conn: sqlite3.Connection,
+        ingredient_id: int,
+        *,
+        limit: int = 50,
+    ) -> List[Dict[str, Any]]:
+        """Lấy lịch sử biến động kho (`StockMovement`) của một nguyên liệu, mới nhất trước (R08)."""
+        exists = conn.execute(
+            "SELECT 1 FROM Ingredient WHERE id = ?;",
+            (ingredient_id,),
+        ).fetchone()
+        if exists is None:
+            raise InventoryNotFoundError(f"Không tìm thấy nguyên liệu #{ingredient_id}.")
+
+        safe_limit = max(1, min(int(limit), 200))
+        rows = conn.execute(
+            """
+            SELECT sm.id, sm.ingredient_id, i.name AS ingredient_name, i.unit,
+                   sm.type, sm.qty_delta, sm.order_item_id, sm.by_user_id,
+                   u.full_name AS by_user_name, sm.note, sm.at
+            FROM StockMovement sm
+            JOIN Ingredient i ON i.id = sm.ingredient_id
+            LEFT JOIN "User" u ON u.id = sm.by_user_id
+            WHERE sm.ingredient_id = ?
+            ORDER BY sm.id DESC
+            LIMIT ?;
+            """,
+            (ingredient_id, safe_limit),
+        ).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "ingredient_id": r["ingredient_id"],
+                "ingredient_name": r["ingredient_name"],
+                "unit": r["unit"],
+                "type": r["type"],
+                "qty_delta": round(float(r["qty_delta"]), 4),
+                "order_item_id": r["order_item_id"],
+                "by_user_id": r["by_user_id"],
+                "by_user_name": r["by_user_name"],
+                "note": r["note"],
+                "at": r["at"],
+            }
+            for r in rows
+        ]
+
+    @classmethod
+    def receive_stock(
+        cls,
+        conn: sqlite3.Connection,
+        ingredient_id: int,
+        qty: float,
+        *,
+        note: Optional[str] = None,
+        by_user_id: Optional[int] = None,
+        commit: bool = True,
+    ) -> Dict[str, Any]:
+        """PB-39: Nhập kho nguyên liệu, ghi StockMovement loại `import` (R08) & reset `low_alerted` (R06)."""
+        existing = conn.execute(
+            "SELECT id, name, unit, stock_qty, min_threshold, low_alerted FROM Ingredient WHERE id = ?;",
+            (ingredient_id,),
+        ).fetchone()
+        if existing is None:
+            raise InventoryNotFoundError(f"Không tìm thấy nguyên liệu #{ingredient_id}.")
+
+        delta = _parse_number(qty, "Số lượng nhập kho", allow_zero=False)
+        cleaned_note = note.strip() if isinstance(note, str) and note.strip() else "Nhập kho nguyên liệu"
+        if len(cleaned_note) > 250:
+            raise InvalidInventoryError("Ghi chú nhập kho không được vượt quá 250 ký tự.")
+
+        old_qty = round(float(existing["stock_qty"]), 4)
+        new_qty = round(old_qty + delta, 4)
+        threshold = float(existing["min_threshold"])
+        next_low_alerted = 0 if new_qty >= threshold else int(existing["low_alerted"])
+
+        conn.execute(
+            """
+            UPDATE Ingredient
+            SET stock_qty = ?, low_alerted = ?
+            WHERE id = ?;
+            """,
+            (new_qty, next_low_alerted, ingredient_id),
+        )
+        cur = conn.execute(
+            """
+            INSERT INTO StockMovement (ingredient_id, type, qty_delta, by_user_id, note)
+            VALUES (?, 'import', ?, ?, ?);
+            """,
+            (ingredient_id, delta, by_user_id, cleaned_note),
+        )
+        movement_id = cur.lastrowid
+
+        if commit:
+            conn.commit()
+        return {
+            "previous_stock_qty": old_qty,
+            "new_stock_qty": new_qty,
+            "low_alert_reset": bool(existing["low_alerted"] == 1 and next_low_alerted == 0),
+            "ingredient": cls.get_ingredient(conn, ingredient_id),
+            "movement": cls._get_movement_by_id(conn, movement_id),
+        }
+
+    @classmethod
+    def adjust_stock(
+        cls,
+        conn: sqlite3.Connection,
+        ingredient_id: int,
+        new_stock_qty: float,
+        reason: str,
+        *,
+        by_user_id: Optional[int] = None,
+        commit: bool = True,
+    ) -> Dict[str, Any]:
+        """PB-40: Điều chỉnh tồn thủ công kèm lý do, ghi StockMovement `adjust` (R08) & reset `low_alerted` (R06)."""
+        existing = conn.execute(
+            "SELECT id, name, unit, stock_qty, min_threshold, low_alerted FROM Ingredient WHERE id = ?;",
+            (ingredient_id,),
+        ).fetchone()
+        if existing is None:
+            raise InventoryNotFoundError(f"Không tìm thấy nguyên liệu #{ingredient_id}.")
+
+        target_qty = _parse_number(new_stock_qty, "Số tồn kho sau điều chỉnh", allow_zero=True)
+        cleaned_reason = _clean_text(reason, "Lý do điều chỉnh kho", max_len=250)
+
+        old_qty = round(float(existing["stock_qty"]), 4)
+        qty_delta = round(target_qty - old_qty, 4)
+        if qty_delta == 0:
+            raise InvalidInventoryError(
+                f"Số tồn mới ({target_qty}) trùng với tồn hiện tại ({old_qty}); không có thay đổi để điều chỉnh."
+            )
+
+        threshold = float(existing["min_threshold"])
+        next_low_alerted = 0 if target_qty >= threshold else int(existing["low_alerted"])
+
+        conn.execute(
+            """
+            UPDATE Ingredient
+            SET stock_qty = ?, low_alerted = ?
+            WHERE id = ?;
+            """,
+            (target_qty, next_low_alerted, ingredient_id),
+        )
+        cur = conn.execute(
+            """
+            INSERT INTO StockMovement (ingredient_id, type, qty_delta, by_user_id, note)
+            VALUES (?, 'adjust', ?, ?, ?);
+            """,
+            (ingredient_id, qty_delta, by_user_id, cleaned_reason),
+        )
+        movement_id = cur.lastrowid
+
+        if commit:
+            conn.commit()
+        return {
+            "previous_stock_qty": old_qty,
+            "new_stock_qty": target_qty,
+            "low_alert_reset": bool(existing["low_alerted"] == 1 and next_low_alerted == 0),
+            "ingredient": cls.get_ingredient(conn, ingredient_id),
+            "movement": cls._get_movement_by_id(conn, movement_id),
+        }
+
+    # Alias camelCase khớp sơ đồ lớp tài liệu thiết kế (Phần VI mục 2)
+    receiveStock = receive_stock
+    adjustStock = adjust_stock
+
+    @classmethod
     def list_bom_overview(cls, conn: sqlite3.Connection) -> List[Dict[str, Any]]:
         """PB-33: Danh sách toàn bộ món ăn kèm trạng thái khai báo BOM và thời gian cập nhật."""
         rows = conn.execute(
@@ -504,6 +701,20 @@ class IngredientUpdateRequest(BaseModel):
     min_threshold: float = Field(default=0, ge=0, description="Ngưỡng tồn tối thiểu (>= 0)")
 
 
+class StockReceiveRequest(BaseModel):
+    """Payload nhập kho nguyên liệu (PB-39)."""
+
+    qty: float = Field(..., gt=0, description="Số lượng nhập thêm (> 0)")
+    note: Optional[str] = Field(default=None, max_length=250, description="Ghi chú / số phiếu nhập")
+
+
+class StockAdjustRequest(BaseModel):
+    """Payload điều chỉnh tồn kho thủ công kèm lý do (PB-40)."""
+
+    new_stock_qty: float = Field(..., ge=0, description="Số tồn kho mới sau điều chỉnh (>= 0)")
+    reason: str = Field(..., min_length=1, max_length=250, description="Lý do điều chỉnh bắt buộc")
+
+
 class BomLineInput(BaseModel):
     """Một dòng định lượng nguyên liệu cho 1 suất ăn (PB-33)."""
 
@@ -602,6 +813,64 @@ def delete_ingredient_endpoint(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     except InventoryConflictError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+
+
+@ingredients_router.get("/{ingredient_id}/movements")
+def list_ingredient_movements_endpoint(
+    ingredient_id: int,
+    limit: int = Query(default=50, ge=1, le=200, description="Số bản ghi biến động tối đa"),
+    _current_user: User = Depends(require_head_chef),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """PB-39 / PB-40 / R08: Xem lịch sử biến động kho của một nguyên liệu."""
+    try:
+        return InventoryService.list_ingredient_movements(db, ingredient_id, limit=limit)
+    except InventoryNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+
+@ingredients_router.post("/{ingredient_id}/receive")
+def receive_stock_endpoint(
+    ingredient_id: int,
+    body: StockReceiveRequest,
+    current_user: User = Depends(require_head_chef),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """PB-39: Bếp trưởng nhập kho nguyên liệu mới về."""
+    try:
+        return InventoryService.receive_stock(
+            db,
+            ingredient_id,
+            body.qty,
+            note=body.note,
+            by_user_id=current_user.id,
+        )
+    except InventoryNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except InvalidInventoryError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@ingredients_router.post("/{ingredient_id}/adjust")
+def adjust_stock_endpoint(
+    ingredient_id: int,
+    body: StockAdjustRequest,
+    current_user: User = Depends(require_head_chef),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """PB-40: Bếp trưởng điều chỉnh tồn kho thủ công kèm lý do."""
+    try:
+        return InventoryService.adjust_stock(
+            db,
+            ingredient_id,
+            body.new_stock_qty,
+            body.reason,
+            by_user_id=current_user.id,
+        )
+    except InventoryNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except InvalidInventoryError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
 bom_router = APIRouter(prefix="/api/bom", tags=["BOM"])

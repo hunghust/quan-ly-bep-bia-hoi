@@ -408,6 +408,10 @@ export default function HeadChefBomScreen({
                   </div>
                 )}
 
+                <div className="rounded-xl bg-sky-50 border border-sky-200 px-3.5 py-2.5 text-xs text-sky-950">
+                  <strong>Lưu ý (PB-41):</strong> Mọi thay đổi thêm/sửa/xoá định lượng BOM chỉ áp dụng cho các lần trừ kho tự động tiếp theo — không làm thay đổi lịch sử biến động kho đã ghi nhận trước đó.
+                </div>
+
                 {draftLines.length === 0 ? (
                   <div className="rounded-xl bg-stone-50 border border-dashed border-stone-300 p-6 text-center space-y-2">
                     <p className="text-sm font-bold text-stone-700">

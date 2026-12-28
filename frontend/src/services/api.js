@@ -254,6 +254,24 @@ export function deleteIngredient(ingredientId) {
   });
 }
 
+export function receiveIngredientStock(ingredientId, payload) {
+  return request(`/api/ingredients/${ingredientId}/receive`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adjustIngredientStock(ingredientId, payload) {
+  return request(`/api/ingredients/${ingredientId}/adjust`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getIngredientMovements(ingredientId, limit = 50) {
+  return request(`/api/ingredients/${ingredientId}/movements?limit=${encodeURIComponent(limit)}`);
+}
+
 export function getBomOverview() {
   return request('/api/bom');
 }
