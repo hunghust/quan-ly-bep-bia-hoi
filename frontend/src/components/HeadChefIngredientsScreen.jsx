@@ -58,6 +58,7 @@ export default function HeadChefIngredientsScreen({
   const [ingredients, setIngredients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [stockFilter, setStockFilter] = useState('ALL');
   const [errorMessage, setErrorMessage] = useState('');
 
   // Form modal state
@@ -125,19 +126,28 @@ export default function HeadChefIngredientsScreen({
 
   const filteredIngredients = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return ingredients;
-    return ingredients.filter(
-      (it) => it.name.toLowerCase().includes(q) || it.unit.toLowerCase().includes(q)
-    );
-  }, [ingredients, searchQuery]);
+    return ingredients.filter((it) => {
+      if (stockFilter === 'LOW' && !it.is_low_stock) return false;
+      if (q && !it.name.toLowerCase().includes(q) && !it.unit.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [ingredients, searchQuery, stockFilter]);
+
+  const lowStockItems = useMemo(
+    () => ingredients.filter((it) => it.is_low_stock),
+    [ingredients]
+  );
 
   const stats = useMemo(() => {
     return {
       total: ingredients.length,
-      lowStock: ingredients.filter((it) => it.is_low_stock).length,
+      lowStock: lowStockItems.length,
+      negativeStock: ingredients.filter((it) => Number(it.stock_qty) < 0).length,
       linkedBom: ingredients.filter((it) => it.bom_dish_count > 0).length,
     };
-  }, [ingredients]);
+  }, [ingredients, lowStockItems.length]);
 
   function openCreateModal() {
     setFormData(EMPTY_FORM);
@@ -412,6 +422,8 @@ export default function HeadChefIngredientsScreen({
 
         <div className="flex flex-col sm:flex-row gap-3">
           <input
+            id="ingredient-search"
+            name="ingredientSearch"
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -419,15 +431,109 @@ export default function HeadChefIngredientsScreen({
             aria-label="Tìm nguyên liệu"
             className="flex-1 min-h-[42px] px-3.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
           />
-          <button
-            type="button"
-            onClick={() => loadIngredients()}
-            className="min-h-[42px] px-4 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs sm:text-sm font-bold text-stone-700 cursor-pointer shrink-0"
-          >
-            Làm mới
-          </button>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setStockFilter('ALL')}
+              className={`min-h-[42px] px-3.5 rounded-xl text-xs sm:text-sm font-bold cursor-pointer tabular-nums ${
+                stockFilter === 'ALL'
+                  ? 'bg-stone-900 text-amber-300 shadow-xs'
+                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+              }`}
+            >
+              Tất cả ({stats.total})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStockFilter('LOW')}
+              className={`min-h-[42px] px-3.5 rounded-xl text-xs sm:text-sm font-bold cursor-pointer tabular-nums border ${
+                stockFilter === 'LOW'
+                  ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
+                  : stats.lowStock > 0
+                    ? 'bg-rose-50 text-rose-800 border-rose-300 hover:bg-rose-100'
+                    : 'bg-stone-100 text-stone-600 border-stone-200 hover:bg-stone-200'
+              }`}
+            >
+              Sắp hết ({stats.lowStock})
+            </button>
+            <button
+              type="button"
+              onClick={() => loadIngredients()}
+              className="min-h-[42px] px-4 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs sm:text-sm font-bold text-stone-700 cursor-pointer shrink-0"
+            >
+              Làm mới
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Khu vực Nguyên liệu sắp hết / Âm kho (PB-43 / R05 / R06) */}
+      {lowStockItems.length > 0 && (
+        <section
+          aria-live="polite"
+          className="rounded-2xl bg-rose-50 border-2 border-rose-300 p-4 sm:p-5 shadow-2xs space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm sm:text-base font-extrabold text-rose-900">
+                ⚠ Nguyên liệu sắp hết cần nhập thêm ({lowStockItems.length})
+              </h3>
+              <p className="text-xs text-rose-800">
+                {stats.negativeStock > 0
+                  ? `Có ${stats.negativeStock} nguyên liệu đang bị âm kho (R05). `
+                  : ''}
+                Bấm &quot;Nhập kho ngay&quot; để bổ sung và tự đặt lại cảnh báo khi đạt ngưỡng (R06).
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
+            {lowStockItems.map((it) => {
+              const isNegative = Number(it.stock_qty) < 0;
+              return (
+                <div
+                  key={`low-${it.id}`}
+                  className={`rounded-xl bg-white border p-3 flex items-center justify-between gap-2 ${
+                    isNegative ? 'border-rose-500 ring-1 ring-rose-300' : 'border-rose-200'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-bold text-stone-900 truncate">
+                        {it.name}
+                      </span>
+                      <span
+                        className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                          isNegative
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-amber-100 text-amber-900'
+                        }`}
+                      >
+                        {isNegative ? 'Âm kho' : 'Sắp hết'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-stone-600 tabular-nums mt-0.5">
+                      Còn{' '}
+                      <strong className={isNegative ? 'text-rose-700' : 'text-amber-800'}>
+                        {formatQty(it.stock_qty)}
+                      </strong>{' '}
+                      / ngưỡng {formatQty(it.min_threshold)} {it.unit}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => openReceiveModal(it)}
+                    className="min-h-[36px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shrink-0 cursor-pointer"
+                  >
+                    Nhập kho ngay
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {errorMessage && (
         <div
@@ -476,11 +582,15 @@ export default function HeadChefIngredientsScreen({
                       <td className="py-3 px-4 font-bold text-stone-900">
                         <div className="flex items-center gap-2">
                           <span>{item.name}</span>
-                          {item.is_low_stock && (
+                          {Number(item.stock_qty) < 0 ? (
+                            <span className="text-[11px] font-extrabold px-2 py-0.5 rounded bg-rose-600 text-white">
+                              Âm kho
+                            </span>
+                          ) : item.is_low_stock ? (
                             <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
                               Sắp hết
                             </span>
-                          )}
+                          ) : null}
                         </div>
                       </td>
                       <td className="py-3 px-4 text-stone-700 font-medium">{item.unit}</td>
@@ -570,11 +680,15 @@ export default function HeadChefIngredientsScreen({
                     <h3 className="text-base font-bold text-stone-900">{item.name}</h3>
                     <p className="text-xs text-stone-500">Đơn vị: {item.unit}</p>
                   </div>
-                  {item.is_low_stock && (
+                  {Number(item.stock_qty) < 0 ? (
+                    <span className="text-[11px] font-extrabold px-2 py-0.5 rounded bg-rose-600 text-white shrink-0">
+                      Âm kho
+                    </span>
+                  ) : item.is_low_stock ? (
                     <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200 shrink-0">
                       Sắp hết
                     </span>
-                  )}
+                  ) : null}
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 rounded-xl bg-stone-50 border border-stone-200 p-2.5 text-xs">

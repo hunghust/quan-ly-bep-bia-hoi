@@ -11,6 +11,7 @@
   + Chỉ Bếp trưởng (`head_chef`) được truy cập và chỉnh sửa phân hệ Kho & BOM (R10).
 """
 
+import logging
 import math
 import sqlite3
 from typing import Any, Dict, List, Optional, Sequence, Union
@@ -21,6 +22,10 @@ from pydantic import BaseModel, Field
 
 from auth_controller import User, require_head_chef
 from database import get_db
+from notification_service import NotificationService
+
+
+logger = logging.getLogger(__name__)
 
 
 class InventoryNotFoundError(LookupError):
@@ -146,6 +151,7 @@ def _format_ingredient_row(row: sqlite3.Row, usage: Dict[str, Any]) -> Dict[str,
         "min_threshold": min_threshold,
         "low_alerted": bool(row["low_alerted"]),
         "is_low_stock": stock_qty < min_threshold,
+        "is_negative_stock": stock_qty < 0,
         "bom_dish_count": len(bom_dishes),
         "bom_dishes": bom_dishes,
         "movement_count": movement_count,
@@ -163,14 +169,18 @@ class InventoryService:
         conn: sqlite3.Connection,
         *,
         search: Optional[str] = None,
+        low_stock_only: bool = False,
     ) -> List[Dict[str, Any]]:
         """Lấy danh sách nguyên liệu kèm thông tin liên kết BOM & lịch sử biến động kho."""
+        clauses: List[str] = []
         params: List[Any] = []
-        where_sql = ""
         if isinstance(search, str) and search.strip():
-            where_sql = "WHERE LOWER(name) LIKE ?"
+            clauses.append("LOWER(name) LIKE ?")
             params.append(f"%{search.strip().lower()}%")
+        if low_stock_only:
+            clauses.append("stock_qty < min_threshold")
 
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = conn.execute(
             f"""
             SELECT id, name, unit, stock_qty, min_threshold, low_alerted
@@ -519,9 +529,183 @@ class InventoryService:
             "movement": cls._get_movement_by_id(conn, movement_id),
         }
 
-    # Alias camelCase khớp sơ đồ lớp tài liệu thiết kế (Phần VI mục 2)
-    receiveStock = receive_stock
-    adjustStock = adjust_stock
+    @classmethod
+    def deduct_stock_by_bom(
+        cls,
+        conn: sqlite3.Connection,
+        order_item: Any,
+        *,
+        by_user_id: Optional[int] = None,
+        commit: bool = True,
+    ) -> Dict[str, Any]:
+        """PB-42 & PB-43: Tự động trừ kho theo BOM khi món sang `ready` (R04, R05, R06, R08).
+
+        - Chạy an toàn với `commit=False` để dùng chung giao dịch với `KitchenController`.
+        - Món chưa có BOM: không trừ kho, ghi log cảnh báo và trả `status='no_bom'`.
+        - Tồn không đủ: cho phép âm, ghi log cảnh báo và trả danh sách `negative_stock`.
+        - Dưới ngưỡng & `low_alerted == 0`: đặt `low_alerted = 1` và gửi `low_stock` cho Bếp trưởng (R06).
+        - Món làm lại quay lại `ready`: trừ thêm một lần nữa (R04).
+        """
+        if hasattr(order_item, "id"):
+            item_id = int(order_item.id)
+        else:
+            item_id = int(order_item)
+
+        item_row = conn.execute(
+            """
+            SELECT oi.id, oi.order_id, oi.menu_item_id, oi.quantity,
+                   o.order_code, o.table_no, m.name AS dish_name
+            FROM OrderItem oi
+            JOIN "Order" o ON o.id = oi.order_id
+            JOIN MenuItem m ON m.id = oi.menu_item_id
+            WHERE oi.id = ?;
+            """,
+            (item_id,),
+        ).fetchone()
+        if item_row is None:
+            raise InventoryNotFoundError(f"Không tìm thấy dòng món OrderItem #{item_id} để trừ kho.")
+
+        order_code = item_row["order_code"] or f"ORD-{item_row['order_id']:03d}"
+        table_no = item_row["table_no"]
+        dish_name = item_row["dish_name"]
+        servings = int(item_row["quantity"])
+
+        bom_rows = conn.execute(
+            """
+            SELECT bl.ingredient_id, bl.qty_per_serving,
+                   i.name AS ingredient_name, i.unit,
+                   i.stock_qty, i.min_threshold, i.low_alerted
+            FROM BomLine bl
+            JOIN Ingredient i ON i.id = bl.ingredient_id
+            WHERE bl.menu_item_id = ?
+            ORDER BY bl.id ASC;
+            """,
+            (item_row["menu_item_id"],),
+        ).fetchall()
+
+        if not bom_rows:
+            warning_msg = (
+                f"Món '{dish_name}' ({table_no}, {order_code}, OrderItem #{item_id}) "
+                "chưa có công thức BOM — không trừ kho (R05)."
+            )
+            logger.warning("[InventoryService] %s", warning_msg)
+            return {
+                "order_item_id": item_id,
+                "menu_item_id": item_row["menu_item_id"],
+                "dish_name": dish_name,
+                "quantity": servings,
+                "status": "no_bom",
+                "deductions": [],
+                "negative_stock": [],
+                "low_stock_alerts": [],
+                "warnings": [warning_msg],
+            }
+
+        deductions: List[Dict[str, Any]] = []
+        negative_stock: List[Dict[str, Any]] = []
+        low_stock_alerts: List[Dict[str, Any]] = []
+        warnings: List[str] = []
+
+        for bom in bom_rows:
+            ingredient_id = int(bom["ingredient_id"])
+            ingredient_name = bom["ingredient_name"]
+            unit = bom["unit"]
+            qty_per_serving = float(bom["qty_per_serving"])
+            used_qty = round(qty_per_serving * servings, 4)
+
+            old_stock = round(float(bom["stock_qty"]), 4)
+            new_stock = round(old_stock - used_qty, 4)
+            min_threshold = round(float(bom["min_threshold"]), 4)
+
+            conn.execute(
+                "UPDATE Ingredient SET stock_qty = ? WHERE id = ?;",
+                (new_stock, ingredient_id),
+            )
+            mv_note = f"Trừ kho BOM: {dish_name} ×{servings} ({table_no}, {order_code})"
+            if new_stock < 0:
+                mv_note += " [Cảnh báo: Tồn âm]"
+
+            cur_mv = conn.execute(
+                """
+                INSERT INTO StockMovement (ingredient_id, type, qty_delta, order_item_id, by_user_id, note)
+                VALUES (?, 'consume', ?, ?, ?, ?);
+                """,
+                (ingredient_id, -used_qty, item_id, by_user_id, mv_note),
+            )
+            entry = {
+                "ingredient_id": ingredient_id,
+                "ingredient_name": ingredient_name,
+                "unit": unit,
+                "qty_per_serving": round(qty_per_serving, 4),
+                "used_qty": used_qty,
+                "previous_stock_qty": old_stock,
+                "new_stock_qty": new_stock,
+                "min_threshold": min_threshold,
+                "movement_id": cur_mv.lastrowid,
+                "is_negative": new_stock < 0,
+            }
+            deductions.append(entry)
+
+            if new_stock < 0:
+                neg_msg = (
+                    f"Cảnh báo tồn âm (R05): '{ingredient_name}' còn {new_stock:g} {unit} "
+                    f"(ngưỡng tối thiểu: {min_threshold:g} {unit}) sau khi ra món {dish_name} ×{servings}."
+                )
+                logger.warning("[InventoryService] %s", neg_msg)
+                warnings.append(neg_msg)
+                negative_stock.append(entry)
+
+            # R06 & PB-43: Chỉ thông báo `low_stock` đúng 1 lần khi dưới ngưỡng và chưa cảnh báo
+            if new_stock < min_threshold and int(bom["low_alerted"]) == 0:
+                alert_cur = conn.execute(
+                    """
+                    UPDATE Ingredient
+                    SET low_alerted = 1
+                    WHERE id = ? AND low_alerted = 0;
+                    """,
+                    (ingredient_id,),
+                )
+                if alert_cur.rowcount == 1:
+                    neg_tag = " (ÂM KHO!)" if new_stock < 0 else ""
+                    alert_payload = {
+                        "ingredient_id": ingredient_id,
+                        "ingredient_name": ingredient_name,
+                        "unit": unit,
+                        "stock_qty": new_stock,
+                        "min_threshold": min_threshold,
+                        "is_negative": new_stock < 0,
+                        "order_item_id": item_id,
+                        "order_code": order_code,
+                        "table_no": table_no,
+                        "dish_name": dish_name,
+                        "message": (
+                            f"Nguyên liệu sắp hết{neg_tag}: {ingredient_name} còn {new_stock:g} {unit} "
+                            f"(ngưỡng {min_threshold:g} {unit}) — cần nhập thêm."
+                        ),
+                    }
+                    NotificationService.notify(
+                        conn,
+                        "head_chef",
+                        "low_stock",
+                        alert_payload,
+                        commit=False,
+                    )
+                    low_stock_alerts.append(alert_payload)
+
+        if commit:
+            conn.commit()
+
+        return {
+            "order_item_id": item_id,
+            "menu_item_id": item_row["menu_item_id"],
+            "dish_name": dish_name,
+            "quantity": servings,
+            "status": "deducted",
+            "deductions": deductions,
+            "negative_stock": negative_stock,
+            "low_stock_alerts": low_stock_alerts,
+            "warnings": warnings,
+        }
 
     @classmethod
     def list_bom_overview(cls, conn: sqlite3.Connection) -> List[Dict[str, Any]]:
@@ -683,6 +867,32 @@ class InventoryService:
             conn.commit()
         return cls.get_dish_bom(conn, menu_item_id)
 
+    # Alias camelCase khớp sơ đồ lớp tài liệu thiết kế (Phần VI mục 2)
+    receiveStock = receive_stock
+    adjustStock = adjust_stock
+    deductStockByBom = deduct_stock_by_bom
+
+
+def _on_item_ready_deduct_stock(
+    conn: sqlite3.Connection,
+    order_item: Any,
+    by_user_id: Optional[int],
+) -> None:
+    """Listener gắn vào KitchenController để trừ kho BOM trong cùng giao dịch `ready` (R05)."""
+    InventoryService.deduct_stock_by_bom(
+        conn,
+        order_item,
+        by_user_id=by_user_id,
+        commit=False,
+    )
+
+
+def register_bom_deduction_listener() -> None:
+    """Đăng ký idempotent listener trừ kho BOM tự động cho sự kiện `item_ready` (PB-42)."""
+    from kitchen_controller import register_item_ready_listener
+
+    register_item_ready_listener(_on_item_ready_deduct_stock)
+
 
 class IngredientCreateRequest(BaseModel):
     """Payload thêm mới nguyên liệu kho (PB-32)."""
@@ -734,11 +944,12 @@ ingredients_router = APIRouter(prefix="/api/ingredients", tags=["Ingredients"])
 @ingredients_router.get("")
 def list_ingredients_endpoint(
     search: Optional[str] = Query(default=None, description="Tìm kiếm nguyên liệu theo tên"),
+    low_stock_only: bool = Query(default=False, description="Chỉ lấy nguyên liệu tồn dưới ngưỡng"),
     _current_user: User = Depends(require_head_chef),
     db: sqlite3.Connection = Depends(get_db),
 ):
-    """PB-32: Bếp trưởng xem danh sách nguyên liệu kho."""
-    return InventoryService.list_ingredients(db, search=search)
+    """PB-32 & PB-43: Bếp trưởng xem danh sách nguyên liệu kho (hỗ trợ lọc sắp hết)."""
+    return InventoryService.list_ingredients(db, search=search, low_stock_only=low_stock_only)
 
 
 @ingredients_router.get("/{ingredient_id}")
