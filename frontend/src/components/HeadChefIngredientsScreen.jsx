@@ -402,13 +402,22 @@ export default function HeadChefIngredientsScreen({
 
           <div className="flex flex-wrap items-center gap-2">
             {onSelectPage && (
-              <button
-                type="button"
-                onClick={() => onSelectPage('chef_bom')}
-                className="min-h-[44px] px-4 rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs sm:text-sm font-bold text-stone-700 cursor-pointer"
-              >
-                Sang Định mức BOM →
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => onSelectPage('chef_bom')}
+                  className="min-h-[44px] px-4 rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs sm:text-sm font-bold text-stone-700 cursor-pointer"
+                >
+                  Định mức BOM →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectPage('chef_stocktake')}
+                  className="min-h-[44px] px-4 rounded-xl border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-xs sm:text-sm font-bold text-indigo-900 cursor-pointer"
+                >
+                  Kiểm kê kho →
+                </button>
+              </>
             )}
             <button
               type="button"
