@@ -94,6 +94,11 @@ export const setMenuItemActive = (menuItemId, active) =>
     method: 'PATCH',
     body: JSON.stringify({ active: Boolean(active) }),
   });
+export const setMenuItemSoldOut = (menuItemId, isSoldOut) =>
+  request(`/api/menu-items/${menuItemId}/sold-out`, {
+    method: 'PATCH',
+    body: JSON.stringify({ is_sold_out: Boolean(isSoldOut) }),
+  });
 export const getUsers = () => request('/api/users');
 
 // ============================================================================
@@ -249,6 +254,24 @@ export function deleteIngredient(ingredientId) {
   });
 }
 
+export function receiveIngredientStock(ingredientId, payload) {
+  return request(`/api/ingredients/${ingredientId}/receive`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adjustIngredientStock(ingredientId, payload) {
+  return request(`/api/ingredients/${ingredientId}/adjust`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getIngredientMovements(ingredientId, limit = 50) {
+  return request(`/api/ingredients/${ingredientId}/movements?limit=${encodeURIComponent(limit)}`);
+}
+
 export function getBomOverview() {
   return request('/api/bom');
 }
@@ -261,6 +284,30 @@ export function saveDishBom(menuItemId, lines) {
   return request(`/api/bom/${menuItemId}`, {
     method: 'PUT',
     body: JSON.stringify({ lines }),
+  });
+}
+
+// ============================================================================
+// Kiểm kê kho cuối ngày (PB-44, PB-45 - InventoryService thật)
+// ============================================================================
+export function getStocktakes() {
+  return request('/api/stocktakes');
+}
+
+export function getStocktake(stocktakeId) {
+  return request(`/api/stocktakes/${stocktakeId}`);
+}
+
+export function createStocktake(lines) {
+  return request('/api/stocktakes', {
+    method: 'POST',
+    body: JSON.stringify({ lines }),
+  });
+}
+
+export function syncStocktake(stocktakeId) {
+  return request(`/api/stocktakes/${stocktakeId}/sync`, {
+    method: 'PUT',
   });
 }
 

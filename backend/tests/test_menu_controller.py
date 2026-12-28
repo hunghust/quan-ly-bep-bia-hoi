@@ -376,3 +376,79 @@ def test_menu_http_asgi_pb19_rbac_edit_duplicate_and_hide(db_conn):
     # Waiter nhận đủ thông báo menu_changed kèm message tiếng Việt
     waiter_notifs = NotificationService.list_for(db_conn, role="waiter", notif_type="menu_changed")
     assert all(bool(n.to_dict()["data"].get("message")) for n in waiter_notifs)
+
+
+def test_menu_sold_out_http_asgi_pb36_rbac_idempotent_and_r03(db_conn):
+    """PB-36 / R03 / R10 / R11: API PATCH /api/menu-items/{id}/sold-out kiểm tra 401/403/404, idempotent & không ảnh hưởng đơn đã confirmed."""
+    from order_controller import OrderController
+
+    chef_token = AuthController.login(db_conn, "bep_truong", "123456")["access_token"]
+    waiter_token = AuthController.login(db_conn, "waiter_01", "123456")["access_token"]
+    cook_token = AuthController.login(db_conn, "bep_nuong", "123456")["access_token"]
+
+    waiter_id = db_conn.execute('SELECT id FROM "User" WHERE username = ?;', ("waiter_01",)).fetchone()["id"]
+    chef_id = db_conn.execute('SELECT id FROM "User" WHERE username = ?;', ("bep_truong",)).fetchone()["id"]
+
+    # Tạo và xác nhận 1 đơn chứa món ID=5 trước khi báo hết
+    order = OrderController.create_order(
+        db_conn,
+        "Bàn 03",
+        [{"menu_item_id": 5, "quantity": 1, "note": "Giòn"}],
+        waiter_id=waiter_id,
+    )
+    confirmed = OrderController.confirm_order(db_conn, order["id"], by_user_id=chef_id)
+    item_id = confirmed["items"][0]["id"]
+
+    # Phân quyền 401 / 403 / 404
+    assert _asgi_request(db_conn, "PATCH", "/api/menu-items/5/sold-out", json_body={"is_sold_out": True})["status_code"] == 401
+    assert _asgi_request(db_conn, "PATCH", "/api/menu-items/5/sold-out", token=waiter_token, json_body={"is_sold_out": True})["status_code"] == 403
+    assert _asgi_request(db_conn, "PATCH", "/api/menu-items/5/sold-out", token=cook_token, json_body={"is_sold_out": True})["status_code"] == 403
+    assert _asgi_request(db_conn, "PATCH", "/api/menu-items/99999/sold-out", token=chef_token, json_body={"is_sold_out": True})["status_code"] == 404
+
+    # Bếp trưởng báo hết món 5 -> 200 & phát 1 menu_changed (sold_out)
+    sold_resp = _asgi_request(db_conn, "PATCH", "/api/menu-items/5/sold-out", token=chef_token, json_body={"is_sold_out": True})
+    assert sold_resp["status_code"] == 200
+    assert sold_resp["json"]["is_sold_out"] is True
+    assert sold_resp["json"]["is_available"] is False
+
+    # Gọi lặp lại không phát trùng thông báo
+    sold_again = _asgi_request(db_conn, "PATCH", "/api/menu-items/5/sold-out", token=chef_token, json_body={"is_sold_out": True})
+    assert sold_again["status_code"] == 200
+    menu_notifs = NotificationService.list_for(db_conn, role="waiter", notif_type="menu_changed")
+    assert len(menu_notifs) == 1
+    assert menu_notifs[0].to_dict()["data"]["action"] == "sold_out"
+
+    # Đơn đã confirmed chứa món 5 tuyệt đối không bị ảnh hưởng (R03)
+    live_order = OrderController.get_order(db_conn, confirmed["id"])
+    assert live_order["items"][0]["id"] == item_id
+    assert live_order["items"][0]["status"] == "pending"
+
+    # Tạo đơn mới chứa món 5 phải bị chặn 400 + sold_out_item_ids (R03)
+    blocked = _asgi_request(
+        db_conn,
+        "POST",
+        "/api/orders",
+        token=waiter_token,
+        json_body={"table_no": "Bàn 04", "items": [{"menu_item_id": 5, "quantity": 1, "note": None}]},
+    )
+    assert blocked["status_code"] == 400
+    assert blocked["json"]["sold_out_item_ids"] == [5]
+
+    # Mở bán lại -> 200, phát menu_changed (reopened) và tạo đơn mới được ngay
+    reopen_resp = _asgi_request(db_conn, "PATCH", "/api/menu-items/5/sold-out", token=chef_token, json_body={"is_sold_out": False})
+    assert reopen_resp["status_code"] == 200
+    assert reopen_resp["json"]["is_sold_out"] is False
+    assert reopen_resp["json"]["is_available"] is True
+
+    menu_notifs_after = NotificationService.list_for(db_conn, role="waiter", notif_type="menu_changed")
+    assert len(menu_notifs_after) == 2
+    assert menu_notifs_after[0].to_dict()["data"]["action"] == "reopened"
+
+    allowed = _asgi_request(
+        db_conn,
+        "POST",
+        "/api/orders",
+        token=waiter_token,
+        json_body={"table_no": "Bàn 04", "items": [{"menu_item_id": 5, "quantity": 1, "note": None}]},
+    )
+    assert allowed["status_code"] == 201

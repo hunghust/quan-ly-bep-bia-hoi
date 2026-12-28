@@ -110,7 +110,7 @@ export default function DishCard({
   return (
     <div
       className={`rounded-2xl border-2 p-4 sm:p-5 shadow-xs flex flex-col justify-between gap-3.5 transition ${
-        isOverdue ? 'border-rose-500 bg-rose-50/40 ring-2 ring-rose-500/30' : statusMeta.cardClass
+        isOverdue ? 'border-rose-600 bg-rose-50/60 ring-2 ring-rose-500/40' : statusMeta.cardClass
       }`}
     >
       <div className="space-y-2.5">
@@ -128,8 +128,14 @@ export default function DishCard({
             )}
           </div>
 
-          <span className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${statusMeta.badgeClass}`}>
-            {isOverdue ? 'QUÁ GIỜ • ' : ''}
+          <span
+            className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${
+              isOverdue
+                ? 'bg-rose-600 text-white border-rose-700 animate-pulse'
+                : statusMeta.badgeClass
+            }`}
+          >
+            {isOverdue ? '⚠ QUÁ GIỜ • ' : ''}
             {statusMeta.label}
           </span>
         </div>

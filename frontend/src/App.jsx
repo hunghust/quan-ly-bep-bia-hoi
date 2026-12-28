@@ -9,6 +9,7 @@ import ChefStationOverviewScreen from './components/ChefStationOverviewScreen';
 import HeadChefMenuScreen from './components/HeadChefMenuScreen';
 import HeadChefIngredientsScreen from './components/HeadChefIngredientsScreen';
 import HeadChefBomScreen from './components/HeadChefBomScreen';
+import HeadChefStocktakeScreen from './components/HeadChefStocktakeScreen';
 import LineCookKdsScreen from './components/LineCookKdsScreen';
 import {
   getDefaultPageForRole,
@@ -208,6 +209,7 @@ export default function App() {
   function handleSelectPage(pageId) {
     if (!currentUser) return;
     setActivePage(pageId);
+    setStatusMessage('');
     const nextHash = getHashForPage(currentUser.role, pageId);
     if (window.location.hash !== nextHash) {
       window.location.hash = nextHash;
@@ -366,6 +368,15 @@ export default function App() {
       {/* Bếp trưởng: Khai báo công thức định mức BOM (PB-33 / MH-B6) */}
       {activePage === 'chef_bom' && (
         <HeadChefBomScreen
+          onStatusMessage={setStatusMessage}
+          onSelectPage={handleSelectPage}
+          onAuthExpired={forceToLogin}
+        />
+      )}
+
+      {/* Bếp trưởng: Kiểm kê & đồng bộ hàng tồn (PB-44, PB-45 / MH-B7) */}
+      {activePage === 'chef_stocktake' && (
+        <HeadChefStocktakeScreen
           onStatusMessage={setStatusMessage}
           onSelectPage={handleSelectPage}
           onAuthExpired={forceToLogin}

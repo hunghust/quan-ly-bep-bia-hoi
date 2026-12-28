@@ -89,6 +89,20 @@ export default function ChefStationOverviewScreen({
     return map;
   }, [itemsByStation]);
 
+  const overdueItemsAll = useMemo(() => {
+    const list = [];
+    for (const stItems of Object.values(itemsByStation)) {
+      for (const item of stItems || []) {
+        if (item.status !== 'cooking') continue;
+        const countdown = getCookingCountdownInfo(item.started_at, nowTick);
+        if (Boolean(item.overdue_alerted) || countdown.isOverdue) {
+          list.push(item);
+        }
+      }
+    }
+    return list;
+  }, [itemsByStation, nowTick]);
+
   const loadAllStations = useCallback(
     async ({ manual = false, isCancelled = () => false } = {}) => {
       if (!stations.length || !getStoredToken()) return;
@@ -354,6 +368,28 @@ export default function ChefStationOverviewScreen({
         </div>
       )}
 
+      {/* Cảnh báo tổng hợp món đang nấu quá 10 phút trên toàn bếp (PB-35 / R07) */}
+      {overdueItemsAll.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-rose-50 border-2 border-rose-500 p-4 text-sm text-rose-950 shadow-xs space-y-1.5"
+        >
+          <p className="font-extrabold text-rose-900">
+            ⚠ Cảnh báo quá giờ: Có {overdueItemsAll.length} món đang nấu vượt quá 10 phút!
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {overdueItemsAll.map((it) => (
+              <span
+                key={it.id}
+                className="text-xs font-bold px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-900"
+              >
+                {it.station_id} • {it.table_no} — {it.dish_name} (×{it.quantity})
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Lưới 4 cột theo trạm, nhóm theo bàn bên trong từng cột (PB-23) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
         {stations.map((st) => {
@@ -361,6 +397,10 @@ export default function ChefStationOverviewScreen({
           const pendingCount = stationItems.filter((i) => i.status === 'pending').length;
           const cookingCount = stationItems.filter((i) => i.status === 'cooking').length;
           const readyCount = stationItems.filter((i) => i.status === 'ready').length;
+          const overdueCount = stationItems.filter((i) => {
+            if (i.status !== 'cooking') return false;
+            return Boolean(i.overdue_alerted) || getCookingCountdownInfo(i.started_at, nowTick).isOverdue;
+          }).length;
           const tableGroups = groupStationItemsByTable(stationItems);
           const otherStations = stations.filter((other) => other.id !== st.id);
 
@@ -389,6 +429,11 @@ export default function ChefStationOverviewScreen({
                   <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-200">
                     Xong: {readyCount}
                   </span>
+                  {overdueCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white border border-rose-700 animate-pulse">
+                      Quá giờ: {overdueCount}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -433,7 +478,7 @@ export default function ChefStationOverviewScreen({
                                 isQueuedToMove
                                   ? 'border-indigo-500 bg-indigo-50/60 ring-1 ring-indigo-300'
                                   : isOverdue
-                                    ? 'border-rose-500 bg-rose-50/60'
+                                    ? 'border-rose-600 bg-rose-50/70 ring-2 ring-rose-400/50'
                                     : meta.cardClass
                               }`}
                             >
@@ -444,11 +489,11 @@ export default function ChefStationOverviewScreen({
                                 <span
                                   className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${
                                     isOverdue
-                                      ? 'bg-rose-100 text-rose-900 border-rose-300'
+                                      ? 'bg-rose-600 text-white border-rose-700 animate-pulse'
                                       : meta.badgeClass
                                   }`}
                                 >
-                                  {isOverdue ? 'Quá giờ' : meta.label}
+                                  {isOverdue ? '⚠ Quá giờ' : meta.label}
                                 </span>
                               </div>
 

@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import ConfirmModal from './ConfirmModal';
 import {
+  adjustIngredientStock,
   createIngredient,
   deleteIngredient,
+  getIngredientMovements,
   getIngredients,
+  receiveIngredientStock,
   updateIngredient,
 } from '../services/api';
+import { parseServerTimestamp } from '../utils/time';
 
 const EMPTY_FORM = {
   id: null,
@@ -15,6 +19,25 @@ const EMPTY_FORM = {
   stock_qty: '0',
 };
 
+const MOVEMENT_META = {
+  import: { label: 'Nhập kho', badge: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
+  consume: { label: 'Tiêu hao BOM', badge: 'bg-amber-50 text-amber-900 border-amber-200' },
+  adjust: { label: 'Điều chỉnh', badge: 'bg-sky-50 text-sky-900 border-sky-200' },
+  stocktake: { label: 'Kiểm kê', badge: 'bg-indigo-50 text-indigo-900 border-indigo-200' },
+};
+
+function formatDateTimeVi(value) {
+  const date = parseServerTimestamp(value);
+  if (!date) return '—';
+  return date.toLocaleString('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+}
+
 function formatQty(value) {
   const num = Number(value ?? 0);
   if (!Number.isFinite(num)) return '0';
@@ -22,9 +45,9 @@ function formatQty(value) {
 }
 
 /**
- * Màn hình Bếp trưởng MH-B5: Quản lý danh mục nguyên liệu kho (PB-32).
+ * Màn hình Bếp trưởng MH-B5: Quản lý danh mục nguyên liệu kho (PB-32, PB-39, PB-40).
  * - Thêm mới nguyên liệu (kèm tồn ban đầu, tự ghi StockMovement 'import' nếu > 0).
- * - Chỉnh sửa tên, đơn vị và ngưỡng tồn tối thiểu.
+ * - Nhập kho (receiveStock), Điều chỉnh tồn kèm lý do (adjustStock) và xem lịch sử StockMovement (R06, R08).
  * - Chặn xoá nguyên liệu đang dùng trong BOM hoặc đã có lịch sử kho (409 Conflict).
  */
 export default function HeadChefIngredientsScreen({
@@ -35,6 +58,7 @@ export default function HeadChefIngredientsScreen({
   const [ingredients, setIngredients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [stockFilter, setStockFilter] = useState('ALL');
   const [errorMessage, setErrorMessage] = useState('');
 
   // Form modal state
@@ -46,6 +70,26 @@ export default function HeadChefIngredientsScreen({
   // Delete modal state
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Stock Receive modal state (PB-39)
+  const [receiveTarget, setReceiveTarget] = useState(null);
+  const [receiveQty, setReceiveQty] = useState('');
+  const [receiveNote, setReceiveNote] = useState('');
+  const [receiveError, setReceiveError] = useState('');
+  const [receiving, setReceiving] = useState(false);
+
+  // Stock Adjust modal state (PB-40)
+  const [adjustTarget, setAdjustTarget] = useState(null);
+  const [adjustNewQty, setAdjustNewQty] = useState('');
+  const [adjustReason, setAdjustReason] = useState('');
+  const [adjustError, setAdjustError] = useState('');
+  const [adjusting, setAdjusting] = useState(false);
+
+  // Stock Movement History modal state (R08)
+  const [historyTarget, setHistoryTarget] = useState(null);
+  const [historyRows, setHistoryRows] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
 
   const loadIngredients = useCallback(
     async (isActive = () => true) => {
@@ -82,19 +126,28 @@ export default function HeadChefIngredientsScreen({
 
   const filteredIngredients = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return ingredients;
-    return ingredients.filter(
-      (it) => it.name.toLowerCase().includes(q) || it.unit.toLowerCase().includes(q)
-    );
-  }, [ingredients, searchQuery]);
+    return ingredients.filter((it) => {
+      if (stockFilter === 'LOW' && !it.is_low_stock) return false;
+      if (q && !it.name.toLowerCase().includes(q) && !it.unit.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [ingredients, searchQuery, stockFilter]);
+
+  const lowStockItems = useMemo(
+    () => ingredients.filter((it) => it.is_low_stock),
+    [ingredients]
+  );
 
   const stats = useMemo(() => {
     return {
       total: ingredients.length,
-      lowStock: ingredients.filter((it) => it.is_low_stock).length,
+      lowStock: lowStockItems.length,
+      negativeStock: ingredients.filter((it) => Number(it.stock_qty) < 0).length,
       linkedBom: ingredients.filter((it) => it.bom_dish_count > 0).length,
     };
-  }, [ingredients]);
+  }, [ingredients, lowStockItems.length]);
 
   function openCreateModal() {
     setFormData(EMPTY_FORM);
@@ -202,6 +255,124 @@ export default function HeadChefIngredientsScreen({
     }
   }
 
+  function openReceiveModal(item) {
+    setReceiveTarget(item);
+    setReceiveQty('');
+    setReceiveNote('');
+    setReceiveError('');
+  }
+
+  async function handleSubmitReceive(e) {
+    e.preventDefault();
+    if (!receiveTarget) return;
+    setReceiveError('');
+
+    const qty = Number(receiveQty);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setReceiveError('Số lượng nhập kho phải lớn hơn 0.');
+      return;
+    }
+
+    setReceiving(true);
+    try {
+      const res = await receiveIngredientStock(receiveTarget.id, {
+        qty,
+        note: receiveNote.trim() || null,
+      });
+      const resetNote = res?.low_alert_reset
+        ? ' • Đã đạt ngưỡng, đặt lại cảnh báo tồn thấp (R06).'
+        : '';
+      onStatusMessage?.(
+        `Đã nhập +${formatQty(qty)} ${receiveTarget.unit} "${receiveTarget.name}" (tồn mới: ${formatQty(res?.new_stock_qty)} ${receiveTarget.unit})${resetNote}`
+      );
+      setReceiveTarget(null);
+      await loadIngredients();
+    } catch (err) {
+      if (err?.status === 401) {
+        setReceiveTarget(null);
+        onAuthExpired?.();
+        return;
+      }
+      setReceiveError(err?.message || 'Không thể thực hiện nhập kho.');
+    } finally {
+      setReceiving(false);
+    }
+  }
+
+  function openAdjustModal(item) {
+    setAdjustTarget(item);
+    setAdjustNewQty(String(item.stock_qty ?? 0));
+    setAdjustReason('');
+    setAdjustError('');
+  }
+
+  async function handleSubmitAdjust(e) {
+    e.preventDefault();
+    if (!adjustTarget) return;
+    setAdjustError('');
+
+    const nextQty = Number(adjustNewQty);
+    if (!Number.isFinite(nextQty) || nextQty < 0) {
+      setAdjustError('Số tồn kho sau điều chỉnh phải là số không âm.');
+      return;
+    }
+    if (!adjustReason.trim()) {
+      setAdjustError('Bắt buộc nhập lý do điều chỉnh tồn kho.');
+      return;
+    }
+    if (Number(nextQty.toFixed(4)) === Number(Number(adjustTarget.stock_qty).toFixed(4))) {
+      setAdjustError('Số tồn mới trùng với tồn hiện tại; không có thay đổi để lưu.');
+      return;
+    }
+
+    setAdjusting(true);
+    try {
+      const res = await adjustIngredientStock(adjustTarget.id, {
+        new_stock_qty: nextQty,
+        reason: adjustReason.trim(),
+      });
+      const delta = Number(res?.movement?.qty_delta ?? 0);
+      const deltaStr = `${delta > 0 ? '+' : ''}${formatQty(delta)}`;
+      const resetNote = res?.low_alert_reset
+        ? ' • Đã đạt ngưỡng, đặt lại cảnh báo tồn thấp (R06).'
+        : '';
+      onStatusMessage?.(
+        `Đã điều chỉnh "${adjustTarget.name}" (${deltaStr} ${adjustTarget.unit}) → tồn mới: ${formatQty(res?.new_stock_qty)} ${adjustTarget.unit}${resetNote}`
+      );
+      setAdjustTarget(null);
+      await loadIngredients();
+    } catch (err) {
+      if (err?.status === 401) {
+        setAdjustTarget(null);
+        onAuthExpired?.();
+        return;
+      }
+      setAdjustError(err?.message || 'Không thể điều chỉnh tồn kho.');
+    } finally {
+      setAdjusting(false);
+    }
+  }
+
+  async function openHistoryModal(item) {
+    setHistoryTarget(item);
+    setHistoryRows([]);
+    setHistoryError('');
+    setHistoryLoading(true);
+    try {
+      const rows = await getIngredientMovements(item.id, 50);
+      setHistoryRows(Array.isArray(rows) ? rows : []);
+    } catch (err) {
+      if (err?.status === 401) {
+        setHistoryTarget(null);
+        onAuthExpired?.();
+        return;
+      }
+      setHistoryError(err?.message || 'Không thể tải lịch sử biến động kho.');
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* Header */}
@@ -225,19 +396,28 @@ export default function HeadChefIngredientsScreen({
               </span>
             </div>
             <p className="text-sm text-stone-600 mt-0.5">
-              Quản lý tên, đơn vị tính, tồn ban đầu và ngưỡng tồn tối thiểu. Không thể xoá nguyên liệu đang dùng trong công thức BOM hoặc đã có lịch sử kho.
+              Quản lý danh mục, nhập kho, điều chỉnh tồn kèm lý do và theo dõi lịch sử biến động (R06, R08).
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {onSelectPage && (
-              <button
-                type="button"
-                onClick={() => onSelectPage('chef_bom')}
-                className="min-h-[44px] px-4 rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs sm:text-sm font-bold text-stone-700 cursor-pointer"
-              >
-                Sang Định mức BOM →
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => onSelectPage('chef_bom')}
+                  className="min-h-[44px] px-4 rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs sm:text-sm font-bold text-stone-700 cursor-pointer"
+                >
+                  Định mức BOM →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectPage('chef_stocktake')}
+                  className="min-h-[44px] px-4 rounded-xl border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-xs sm:text-sm font-bold text-indigo-900 cursor-pointer"
+                >
+                  Kiểm kê kho →
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -251,6 +431,8 @@ export default function HeadChefIngredientsScreen({
 
         <div className="flex flex-col sm:flex-row gap-3">
           <input
+            id="ingredient-search"
+            name="ingredientSearch"
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -258,15 +440,109 @@ export default function HeadChefIngredientsScreen({
             aria-label="Tìm nguyên liệu"
             className="flex-1 min-h-[42px] px-3.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
           />
-          <button
-            type="button"
-            onClick={() => loadIngredients()}
-            className="min-h-[42px] px-4 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs sm:text-sm font-bold text-stone-700 cursor-pointer shrink-0"
-          >
-            Làm mới
-          </button>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setStockFilter('ALL')}
+              className={`min-h-[42px] px-3.5 rounded-xl text-xs sm:text-sm font-bold cursor-pointer tabular-nums ${
+                stockFilter === 'ALL'
+                  ? 'bg-stone-900 text-amber-300 shadow-xs'
+                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+              }`}
+            >
+              Tất cả ({stats.total})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStockFilter('LOW')}
+              className={`min-h-[42px] px-3.5 rounded-xl text-xs sm:text-sm font-bold cursor-pointer tabular-nums border ${
+                stockFilter === 'LOW'
+                  ? 'bg-rose-600 text-white border-rose-700 shadow-xs'
+                  : stats.lowStock > 0
+                    ? 'bg-rose-50 text-rose-800 border-rose-300 hover:bg-rose-100'
+                    : 'bg-stone-100 text-stone-600 border-stone-200 hover:bg-stone-200'
+              }`}
+            >
+              Sắp hết ({stats.lowStock})
+            </button>
+            <button
+              type="button"
+              onClick={() => loadIngredients()}
+              className="min-h-[42px] px-4 rounded-xl border border-stone-300 bg-white hover:bg-stone-50 text-xs sm:text-sm font-bold text-stone-700 cursor-pointer shrink-0"
+            >
+              Làm mới
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Khu vực Nguyên liệu sắp hết / Âm kho (PB-43 / R05 / R06) */}
+      {lowStockItems.length > 0 && (
+        <section
+          aria-live="polite"
+          className="rounded-2xl bg-rose-50 border-2 border-rose-300 p-4 sm:p-5 shadow-2xs space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm sm:text-base font-extrabold text-rose-900">
+                ⚠ Nguyên liệu sắp hết cần nhập thêm ({lowStockItems.length})
+              </h3>
+              <p className="text-xs text-rose-800">
+                {stats.negativeStock > 0
+                  ? `Có ${stats.negativeStock} nguyên liệu đang bị âm kho (R05). `
+                  : ''}
+                Bấm &quot;Nhập kho ngay&quot; để bổ sung và tự đặt lại cảnh báo khi đạt ngưỡng (R06).
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
+            {lowStockItems.map((it) => {
+              const isNegative = Number(it.stock_qty) < 0;
+              return (
+                <div
+                  key={`low-${it.id}`}
+                  className={`rounded-xl bg-white border p-3 flex items-center justify-between gap-2 ${
+                    isNegative ? 'border-rose-500 ring-1 ring-rose-300' : 'border-rose-200'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-bold text-stone-900 truncate">
+                        {it.name}
+                      </span>
+                      <span
+                        className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded border ${
+                          isNegative
+                            ? 'bg-rose-600 text-white border-rose-700'
+                            : 'bg-rose-100 text-rose-800 border-rose-200'
+                        }`}
+                      >
+                        {isNegative ? 'Âm kho' : 'Sắp hết'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-stone-600 tabular-nums mt-0.5">
+                      Còn{' '}
+                      <strong className={isNegative ? 'text-rose-700' : 'text-amber-800'}>
+                        {formatQty(it.stock_qty)}
+                      </strong>{' '}
+                      / ngưỡng {formatQty(it.min_threshold)} {it.unit}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => openReceiveModal(it)}
+                    className="min-h-[36px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shrink-0 cursor-pointer"
+                  >
+                    Nhập kho ngay
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {errorMessage && (
         <div
@@ -315,11 +591,15 @@ export default function HeadChefIngredientsScreen({
                       <td className="py-3 px-4 font-bold text-stone-900">
                         <div className="flex items-center gap-2">
                           <span>{item.name}</span>
-                          {item.is_low_stock && (
+                          {Number(item.stock_qty) < 0 ? (
+                            <span className="text-[11px] font-extrabold px-2 py-0.5 rounded bg-rose-600 text-white">
+                              Âm kho
+                            </span>
+                          ) : item.is_low_stock ? (
                             <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
                               Sắp hết
                             </span>
-                          )}
+                          ) : null}
                         </div>
                       </td>
                       <td className="py-3 px-4 text-stone-700 font-medium">{item.unit}</td>
@@ -351,18 +631,39 @@ export default function HeadChefIngredientsScreen({
                           )}
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openReceiveModal(item)}
+                          className="min-h-[36px] px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-bold text-white cursor-pointer"
+                        >
+                          Nhập kho
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openAdjustModal(item)}
+                          className="min-h-[36px] px-2.5 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-xs font-bold text-sky-900 cursor-pointer"
+                        >
+                          Điều chỉnh
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openHistoryModal(item)}
+                          className="min-h-[36px] px-2.5 rounded-lg border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs font-bold text-stone-700 cursor-pointer"
+                        >
+                          Lịch sử
+                        </button>
                         <button
                           type="button"
                           onClick={() => openEditModal(item)}
-                          className="min-h-[36px] px-3 rounded-lg border border-stone-300 bg-white hover:bg-stone-100 text-xs font-bold text-stone-800 cursor-pointer"
+                          className="min-h-[36px] px-2.5 rounded-lg border border-stone-300 bg-white hover:bg-stone-100 text-xs font-bold text-stone-800 cursor-pointer"
                         >
                           Sửa
                         </button>
                         <button
                           type="button"
                           onClick={() => setDeleteTarget(item)}
-                          className="min-h-[36px] px-3 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-bold text-rose-700 cursor-pointer"
+                          className="min-h-[36px] px-2.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-bold text-rose-700 cursor-pointer"
                         >
                           Xoá
                         </button>
@@ -388,11 +689,15 @@ export default function HeadChefIngredientsScreen({
                     <h3 className="text-base font-bold text-stone-900">{item.name}</h3>
                     <p className="text-xs text-stone-500">Đơn vị: {item.unit}</p>
                   </div>
-                  {item.is_low_stock && (
+                  {Number(item.stock_qty) < 0 ? (
+                    <span className="text-[11px] font-extrabold px-2 py-0.5 rounded bg-rose-600 text-white shrink-0">
+                      Âm kho
+                    </span>
+                  ) : item.is_low_stock ? (
                     <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200 shrink-0">
                       Sắp hết
                     </span>
-                  )}
+                  ) : null}
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 rounded-xl bg-stone-50 border border-stone-200 p-2.5 text-xs">
@@ -431,21 +736,46 @@ export default function HeadChefIngredientsScreen({
                   )}
                 </div>
 
-                <div className="flex gap-2 pt-2 border-t border-stone-100">
-                  <button
-                    type="button"
-                    onClick={() => openEditModal(item)}
-                    className="flex-1 min-h-[42px] rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-xs font-bold text-stone-800 cursor-pointer"
-                  >
-                    Sửa thông tin
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget(item)}
-                    className="flex-1 min-h-[42px] rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-bold text-rose-700 cursor-pointer"
-                  >
-                    Xoá
-                  </button>
+                <div className="space-y-2 pt-2 border-t border-stone-100">
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openReceiveModal(item)}
+                      className="min-h-[42px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-bold text-white cursor-pointer"
+                    >
+                      Nhập kho
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openAdjustModal(item)}
+                      className="min-h-[42px] rounded-xl border border-sky-300 bg-sky-50 hover:bg-sky-100 text-xs font-bold text-sky-900 cursor-pointer"
+                    >
+                      Điều chỉnh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openHistoryModal(item)}
+                      className="min-h-[42px] rounded-xl border border-stone-300 bg-stone-50 hover:bg-stone-100 text-xs font-bold text-stone-700 cursor-pointer"
+                    >
+                      Lịch sử
+                    </button>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(item)}
+                      className="flex-1 min-h-[40px] rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-xs font-bold text-stone-800 cursor-pointer"
+                    >
+                      Sửa thông tin
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(item)}
+                      className="flex-1 min-h-[40px] rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-bold text-rose-700 cursor-pointer"
+                    >
+                      Xoá
+                    </button>
+                  </div>
                 </div>
               </article>
             ))}
@@ -562,7 +892,7 @@ export default function HeadChefIngredientsScreen({
               <p className="text-xs text-stone-500">
                 {formData.id === null
                   ? 'Nếu nhập số tồn ban đầu > 0, hệ thống sẽ tự ghi nhận một dòng biến động kho loại "import" (R08).'
-                  : 'Chức năng nhập kho / điều chỉnh tồn thủ công kèm lý do sẽ được mở ở Sprint 3.'}
+                  : 'Để thay đổi số lượng tồn kho, hãy sử dụng nút "Nhập kho" hoặc "Điều chỉnh" ở danh sách bên ngoài để luôn lưu lịch sử (R08).'}
               </p>
             </div>
 
@@ -605,6 +935,323 @@ export default function HeadChefIngredientsScreen({
         onCancel={() => !deleting && setDeleteTarget(null)}
         onConfirm={handleConfirmDelete}
       />
+
+      {/* Modal Nhập kho nguyên liệu (PB-39) */}
+      {receiveTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 backdrop-blur-xs p-3"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="receive-stock-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !receiving) setReceiveTarget(null);
+          }}
+        >
+          <form
+            onSubmit={handleSubmitReceive}
+            className="w-full max-w-md rounded-2xl bg-white border border-stone-200 shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-stone-50 border-b border-stone-200 flex items-center justify-between gap-2">
+              <h3 id="receive-stock-title" className="text-base sm:text-lg font-extrabold text-stone-900">
+                Nhập kho — {receiveTarget.name}
+              </h3>
+              <button
+                type="button"
+                disabled={receiving}
+                onClick={() => setReceiveTarget(null)}
+                className="text-xs font-bold px-2.5 py-1.5 rounded-lg text-stone-600 hover:bg-stone-200 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {receiveError && (
+                <div
+                  role="alert"
+                  className="rounded-xl bg-rose-50 border border-rose-300 px-3.5 py-2.5 text-xs sm:text-sm text-rose-900 font-semibold"
+                >
+                  {receiveError}
+                </div>
+              )}
+
+              <div className="rounded-xl bg-stone-50 border border-stone-200 p-3 text-xs sm:text-sm flex items-center justify-between">
+                <span className="text-stone-600">Tồn hiện tại / Ngưỡng tối thiểu:</span>
+                <span className="font-extrabold text-stone-900 tabular-nums">
+                  {formatQty(receiveTarget.stock_qty)} / {formatQty(receiveTarget.min_threshold)}{' '}
+                  {receiveTarget.unit}
+                </span>
+              </div>
+
+              <div>
+                <label htmlFor="receive-qty" className="block text-xs font-bold text-stone-700 mb-1">
+                  Số lượng nhập thêm ({receiveTarget.unit}) *
+                </label>
+                <input
+                  id="receive-qty"
+                  name="receiveQty"
+                  type="number"
+                  min="0.0001"
+                  step="any"
+                  value={receiveQty}
+                  onChange={(e) => setReceiveQty(e.target.value)}
+                  placeholder={`vd: 10 (${receiveTarget.unit})`}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-stone-300 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="receive-note" className="block text-xs font-bold text-stone-700 mb-1">
+                  Ghi chú / Số phiếu nhập (tùy chọn)
+                </label>
+                <input
+                  id="receive-note"
+                  name="receiveNote"
+                  type="text"
+                  maxLength={250}
+                  value={receiveNote}
+                  onChange={(e) => setReceiveNote(e.target.value)}
+                  placeholder="vd: Phiếu giao hàng sáng #102"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              {Number(receiveQty) > 0 && (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs sm:text-sm text-emerald-950 space-y-1">
+                  <p className="font-bold tabular-nums">
+                    Xem trước tồn mới: {formatQty(receiveTarget.stock_qty)} +{' '}
+                    {formatQty(receiveQty)} ={' '}
+                    {formatQty(Number(receiveTarget.stock_qty) + Number(receiveQty))}{' '}
+                    {receiveTarget.unit}
+                  </p>
+                  {receiveTarget.low_alerted &&
+                    Number(receiveTarget.stock_qty) + Number(receiveQty) >=
+                      Number(receiveTarget.min_threshold) && (
+                      <p className="text-xs font-semibold text-emerald-800">
+                        ✓ Tồn sẽ đạt lại ngưỡng — tự động đặt lại cảnh báo tồn thấp (R06).
+                      </p>
+                    )}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 bg-stone-50 border-t border-stone-200 flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={receiving}
+                onClick={() => setReceiveTarget(null)}
+                className="min-h-[44px] px-4 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-sm font-semibold text-stone-700 cursor-pointer"
+              >
+                Huỷ bỏ
+              </button>
+              <button
+                type="submit"
+                disabled={receiving}
+                className="min-h-[44px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                {receiving ? 'Đang nhập kho...' : 'Xác nhận nhập kho'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Điều chỉnh tồn kho thủ công (PB-40) */}
+      {adjustTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 backdrop-blur-xs p-3"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="adjust-stock-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !adjusting) setAdjustTarget(null);
+          }}
+        >
+          <form
+            onSubmit={handleSubmitAdjust}
+            className="w-full max-w-md rounded-2xl bg-white border border-stone-200 shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-stone-50 border-b border-stone-200 flex items-center justify-between gap-2">
+              <h3 id="adjust-stock-title" className="text-base sm:text-lg font-extrabold text-stone-900">
+                Điều chỉnh tồn — {adjustTarget.name}
+              </h3>
+              <button
+                type="button"
+                disabled={adjusting}
+                onClick={() => setAdjustTarget(null)}
+                className="text-xs font-bold px-2.5 py-1.5 rounded-lg text-stone-600 hover:bg-stone-200 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {adjustError && (
+                <div
+                  role="alert"
+                  className="rounded-xl bg-rose-50 border border-rose-300 px-3.5 py-2.5 text-xs sm:text-sm text-rose-900 font-semibold"
+                >
+                  {adjustError}
+                </div>
+              )}
+
+              <div className="rounded-xl bg-stone-50 border border-stone-200 p-3 text-xs sm:text-sm flex items-center justify-between">
+                <span className="text-stone-600">Tồn hệ thống hiện tại:</span>
+                <span className="font-extrabold text-stone-900 tabular-nums">
+                  {formatQty(adjustTarget.stock_qty)} {adjustTarget.unit}
+                </span>
+              </div>
+
+              <div>
+                <label htmlFor="adjust-new-qty" className="block text-xs font-bold text-stone-700 mb-1">
+                  Số tồn kho mới ({adjustTarget.unit}) *
+                </label>
+                <input
+                  id="adjust-new-qty"
+                  name="adjustNewQty"
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={adjustNewQty}
+                  onChange={(e) => setAdjustNewQty(e.target.value)}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-stone-300 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="adjust-reason" className="block text-xs font-bold text-stone-700 mb-1">
+                  Lý do điều chỉnh *
+                </label>
+                <textarea
+                  id="adjust-reason"
+                  name="adjustReason"
+                  rows={2}
+                  maxLength={250}
+                  value={adjustReason}
+                  onChange={(e) => setAdjustReason(e.target.value)}
+                  placeholder="vd: Hỏng do bảo quản lạnh / đính chính nhập nhầm số liệu..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+
+              {adjustNewQty !== '' && Number.isFinite(Number(adjustNewQty)) && (
+                <div className="rounded-xl bg-sky-50 border border-sky-200 p-3 text-xs sm:text-sm text-sky-950 font-bold tabular-nums">
+                  Chênh lệch ghi nhận:{' '}
+                  {Number(adjustNewQty) - Number(adjustTarget.stock_qty) > 0 ? '+' : ''}
+                  {formatQty(Number(adjustNewQty) - Number(adjustTarget.stock_qty))}{' '}
+                  {adjustTarget.unit}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3.5 bg-stone-50 border-t border-stone-200 flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={adjusting}
+                onClick={() => setAdjustTarget(null)}
+                className="min-h-[44px] px-4 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-sm font-semibold text-stone-700 cursor-pointer"
+              >
+                Huỷ bỏ
+              </button>
+              <button
+                type="submit"
+                disabled={adjusting}
+                className="min-h-[44px] px-5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-extrabold text-sm shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                {adjusting ? 'Đang lưu...' : 'Xác nhận điều chỉnh'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Lịch sử biến động kho StockMovement (R08) */}
+      {historyTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 backdrop-blur-xs p-3"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="stock-history-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setHistoryTarget(null);
+          }}
+        >
+          <div className="w-full max-w-2xl max-h-[85vh] rounded-2xl bg-white border border-stone-200 shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-5 py-4 bg-stone-50 border-b border-stone-200 flex items-center justify-between gap-2">
+              <div>
+                <h3 id="stock-history-title" className="text-base sm:text-lg font-extrabold text-stone-900">
+                  Lịch sử biến động kho — {historyTarget.name}
+                </h3>
+                <p className="text-xs text-stone-600">
+                  Tồn hiện tại: <strong>{formatQty(historyTarget.stock_qty)} {historyTarget.unit}</strong> • Tối đa 50 giao dịch gần nhất
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryTarget(null)}
+                className="text-xs font-bold px-3 py-1.5 rounded-lg bg-stone-200/80 hover:bg-stone-300 text-stone-800 cursor-pointer shrink-0"
+              >
+                Đóng
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 overflow-y-auto flex-1">
+              {historyLoading ? (
+                <p className="py-8 text-center text-sm text-stone-500">Đang tải lịch sử...</p>
+              ) : historyError ? (
+                <div role="alert" className="rounded-xl bg-rose-50 border border-rose-300 px-4 py-3 text-sm text-rose-900 font-semibold">
+                  {historyError}
+                </div>
+              ) : historyRows.length === 0 ? (
+                <p className="py-8 text-center text-sm text-stone-500">
+                  Nguyên liệu này chưa có phát sinh biến động kho nào.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {historyRows.map((mv) => {
+                    const meta = MOVEMENT_META[mv.type] || {
+                      label: mv.type,
+                      badge: 'bg-stone-100 text-stone-700 border-stone-200',
+                    };
+                    const isPositive = Number(mv.qty_delta) > 0;
+                    return (
+                      <div
+                        key={mv.id}
+                        className="rounded-xl border border-stone-200 bg-stone-50/60 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs sm:text-sm"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className={`text-[11px] font-bold px-2 py-0.5 rounded border ${meta.badge}`}>
+                              {meta.label}
+                            </span>
+                            <span className="text-xs text-stone-500 tabular-nums">
+                              {formatDateTimeVi(mv.at)}
+                            </span>
+                            {mv.by_user_name && (
+                              <span className="text-xs font-semibold text-stone-700">
+                                • {mv.by_user_name}
+                              </span>
+                            )}
+                          </div>
+                          {mv.note && <p className="text-stone-700">{mv.note}</p>}
+                        </div>
+                        <span
+                          className={`text-sm font-extrabold tabular-nums shrink-0 ${
+                            isPositive ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {isPositive ? '+' : ''}
+                          {formatQty(mv.qty_delta)} {mv.unit}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

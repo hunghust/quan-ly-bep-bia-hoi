@@ -14,15 +14,28 @@ from station_routing_service import (
     order_updates_router,
     router as routing_router,
 )
-from inventory_service import bom_router, ingredients_router
+from inventory_service import (
+    bom_router,
+    ingredients_router,
+    register_bom_deduction_listener,
+    stocktakes_router,
+)
+from overdue_scheduler import overdue_scheduler
+
+# PB-42 (R05): Đăng ký listener trừ kho tự động theo BOM ngay khi món sang `ready`
+register_bom_deduction_listener()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Khởi động: Kiểm tra & tạo CSDL nếu chưa có
+    # Khởi động: Kiểm tra & tạo CSDL nếu chưa có, đảm bảo listener BOM và chạy OverdueScheduler (PB-34, PB-42)
     init_db()
-    yield
-    # Tắt ứng dụng: cleanup nếu cần
+    register_bom_deduction_listener()
+    overdue_scheduler.start()
+    try:
+        yield
+    finally:
+        await overdue_scheduler.stop()
 
 
 app = FastAPI(
@@ -137,4 +150,5 @@ app.include_router(routing_router)
 app.include_router(order_updates_router)
 app.include_router(ingredients_router)
 app.include_router(bom_router)
+app.include_router(stocktakes_router)
 

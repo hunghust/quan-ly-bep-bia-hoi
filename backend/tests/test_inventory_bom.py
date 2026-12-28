@@ -336,3 +336,157 @@ def test_inventory_bom_rbac_and_commit_false_rollback(db_conn):
     db_conn.rollback()
     assert db_conn.execute("SELECT COUNT(*) FROM BomLine WHERE menu_item_id = 8;").fetchone()[0] == 0
 
+
+def test_receive_stock_adjust_stock_and_movements_pb39_pb40_r06_r08(db_conn):
+    """PB-39 & PB-40: Nhập kho, điều chỉnh tồn, lịch sử StockMovement (R08), reset low_alerted (R06) & RBAC."""
+    chef_token = _login_token(db_conn, "bep_truong")
+    waiter_token = _login_token(db_conn, "waiter_01")
+    cook_token = _login_token(db_conn, "bep_nuong")
+
+    # Đưa nguyên liệu ID=2 (Thịt bò bắp tươi, min_threshold=3.0) về tồn thấp và low_alerted=1
+    db_conn.execute("UPDATE Ingredient SET stock_qty = 1.5, low_alerted = 1 WHERE id = 2;")
+    db_conn.commit()
+
+    # Phân quyền 401 / 403 / 404
+    assert _asgi_request(db_conn, "POST", "/api/ingredients/2/receive", json_body={"qty": 1})["status_code"] == 401
+    assert _asgi_request(db_conn, "POST", "/api/ingredients/2/receive", token=waiter_token, json_body={"qty": 1})["status_code"] == 403
+    assert _asgi_request(db_conn, "POST", "/api/ingredients/2/adjust", token=cook_token, json_body={"new_stock_qty": 5, "reason": "Test"})["status_code"] == 403
+    assert _asgi_request(db_conn, "GET", "/api/ingredients/2/movements", token=waiter_token)["status_code"] == 403
+    assert _asgi_request(db_conn, "POST", "/api/ingredients/9999/receive", token=chef_token, json_body={"qty": 1})["status_code"] == 404
+    assert _asgi_request(db_conn, "POST", "/api/ingredients/9999/adjust", token=chef_token, json_body={"new_stock_qty": 5, "reason": "Test"})["status_code"] == 404
+    assert _asgi_request(db_conn, "GET", "/api/ingredients/9999/movements", token=chef_token)["status_code"] == 404
+
+    # Validate đầu vào
+    assert _asgi_request(db_conn, "POST", "/api/ingredients/2/receive", token=chef_token, json_body={"qty": 0})["status_code"] == 422
+    assert _asgi_request(db_conn, "POST", "/api/ingredients/2/adjust", token=chef_token, json_body={"new_stock_qty": 1.5, "reason": "Không đổi"})["status_code"] == 400
+    assert _asgi_request(db_conn, "POST", "/api/ingredients/2/adjust", token=chef_token, json_body={"new_stock_qty": 5.0, "reason": "   "})["status_code"] == 400
+
+    # PB-39: Nhập thêm 1.0 -> 2.5 (< 3.0) => vẫn giữ low_alerted = 1
+    r_small = _asgi_request(
+        db_conn,
+        "POST",
+        "/api/ingredients/2/receive",
+        token=chef_token,
+        json_body={"qty": 1.0, "note": "Giao tạm đợt 1"},
+    )
+    assert r_small["status_code"] == 200
+    assert r_small["json"]["new_stock_qty"] == 2.5
+    assert r_small["json"]["ingredient"]["low_alerted"] is True
+    assert r_small["json"]["low_alert_reset"] is False
+    assert r_small["json"]["movement"]["type"] == "import"
+    assert r_small["json"]["movement"]["qty_delta"] == 1.0
+    assert r_small["json"]["movement"]["by_user_name"] == "Nguyễn Văn Hùng (Bếp Trưởng)"
+
+    # Nhập thêm 2.5 -> 5.0 (>= 3.0) => reset low_alerted = 0 (R06)
+    r_ok = _asgi_request(
+        db_conn,
+        "POST",
+        "/api/ingredients/2/receive",
+        token=chef_token,
+        json_body={"qty": 2.5, "note": "Phiếu nhập #102"},
+    )
+    assert r_ok["status_code"] == 200
+    assert r_ok["json"]["new_stock_qty"] == 5.0
+    assert r_ok["json"]["ingredient"]["low_alerted"] is False
+    assert r_ok["json"]["low_alert_reset"] is True
+
+    # PB-40: Điều chỉnh giảm do hỏng -> 1.2 (qty_delta = -3.8), ghi type='adjust' & bắt buộc lý do
+    adj_down = _asgi_request(
+        db_conn,
+        "POST",
+        "/api/ingredients/2/adjust",
+        token=chef_token,
+        json_body={"new_stock_qty": 1.2, "reason": "Hỏng do bảo quản lạnh"},
+    )
+    assert adj_down["status_code"] == 200
+    assert adj_down["json"]["movement"]["type"] == "adjust"
+    assert adj_down["json"]["movement"]["qty_delta"] == -3.8
+    assert adj_down["json"]["movement"]["note"] == "Hỏng do bảo quản lạnh"
+    assert adj_down["json"]["ingredient"]["is_low_stock"] is True
+
+    # Điều chỉnh tăng lên lại >= ngưỡng (từ low_alerted=1) -> reset low_alerted=0 (R06)
+    db_conn.execute("UPDATE Ingredient SET low_alerted = 1 WHERE id = 2;")
+    db_conn.commit()
+    adj_up = _asgi_request(
+        db_conn,
+        "POST",
+        "/api/ingredients/2/adjust",
+        token=chef_token,
+        json_body={"new_stock_qty": 4.0, "reason": "Đính chính nhập sai số liệu"},
+    )
+    assert adj_up["status_code"] == 200
+    assert adj_up["json"]["movement"]["qty_delta"] == 2.8
+    assert adj_up["json"]["low_alert_reset"] is True
+    assert adj_up["json"]["ingredient"]["low_alerted"] is False
+
+    # Kiểm tra lịch sử biến động kho trả mới nhất trước
+    mv_list = _asgi_request(db_conn, "GET", "/api/ingredients/2/movements", token=chef_token)
+    assert mv_list["status_code"] == 200
+    types = [m["type"] for m in mv_list["json"]]
+    assert types == ["adjust", "adjust", "import", "import"]
+
+    # Alias camelCase & rollback commit=False (NFR-03)
+    InventoryService.receiveStock(db_conn, 2, 10.0, note="Rollback test", commit=False)
+    db_conn.rollback()
+    assert InventoryService.get_ingredient(db_conn, 2)["stock_qty"] == 4.0
+    InventoryService.adjustStock(db_conn, 2, 9.0, "Rollback adjust", commit=False)
+    db_conn.rollback()
+    assert InventoryService.get_ingredient(db_conn, 2)["stock_qty"] == 4.0
+
+
+def test_bom_update_add_remove_preserves_old_movements_pb41(db_conn):
+    """PB-41: Sửa/thêm/xoá dòng định lượng BOM cập nhật updated_at và không chạm lịch sử trừ kho cũ."""
+    chef_token = _login_token(db_conn, "bep_truong")
+
+    # Giả lập 1 dòng biến động consume cũ trước khi sửa BOM của món 7 (Chân gà nướng)
+    db_conn.execute(
+        "INSERT INTO StockMovement (ingredient_id, type, qty_delta, note) VALUES (4, 'consume', -1.0, 'Trừ cũ');"
+    )
+    db_conn.commit()
+    old_mv = db_conn.execute("SELECT qty_delta, note FROM StockMovement WHERE note = 'Trừ cũ';").fetchone()
+
+    # Lưu sửa BOM: thay đổi định lượng chân gà (4) 0.5 -> 0.65, thêm lạc củ (6) 0.05
+    upd = _asgi_request(
+        db_conn,
+        "PUT",
+        "/api/bom/7",
+        token=chef_token,
+        json_body={
+            "lines": [
+                {"ingredient_id": 4, "qty_per_serving": 0.65},
+                {"ingredient_id": 6, "qty_per_serving": 0.05},
+            ]
+        },
+    )
+    assert upd["status_code"] == 200
+    assert upd["json"]["ingredient_count"] == 2
+    assert upd["json"]["updated_at"] is not None
+
+    # Xoá dòng lạc củ (6) bằng cách lưu lại chỉ còn 1 dòng
+    removed = _asgi_request(
+        db_conn,
+        "PUT",
+        "/api/bom/7",
+        token=chef_token,
+        json_body={"lines": [{"ingredient_id": 4, "qty_per_serving": 0.65}]},
+    )
+    assert removed["status_code"] == 200
+    assert removed["json"]["ingredient_count"] == 1
+    assert removed["json"]["lines"][0]["qty_per_serving"] == 0.65
+
+    # Xoá sạch công thức BOM (lines=[])
+    cleared = _asgi_request(
+        db_conn,
+        "PUT",
+        "/api/bom/7",
+        token=chef_token,
+        json_body={"lines": []},
+    )
+    assert cleared["status_code"] == 200
+    assert cleared["json"]["has_bom"] is False
+    assert cleared["json"]["ingredient_count"] == 0
+
+    # Giao dịch tiêu hao cũ tuyệt đối giữ nguyên
+    old_mv_after = db_conn.execute("SELECT qty_delta, note FROM StockMovement WHERE note = 'Trừ cũ';").fetchone()
+    assert tuple(old_mv_after) == tuple(old_mv)
+

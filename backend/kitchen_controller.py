@@ -203,38 +203,6 @@ class KitchenController:
         return [_serialize_item_row(row) for row in rows]
 
     @classmethod
-    def list_all_stations_board(
-        cls,
-        conn: sqlite3.Connection,
-        *,
-        statuses: Sequence[str] = ACTIVE_STATION_STATUSES,
-    ) -> Dict[str, List[Dict[str, Any]]]:
-        """PB-23: Tải toàn bộ danh sách món đang mở của tất cả trạm chỉ trong 1 truy vấn."""
-        station_rows = conn.execute("SELECT id FROM Station ORDER BY id ASC;").fetchall()
-        board: Dict[str, List[Dict[str, Any]]] = {row["id"]: [] for row in station_rows}
-
-        cleaned_statuses = [s.strip() for s in statuses if isinstance(s, str) and s.strip()]
-        if not cleaned_statuses:
-            cleaned_statuses = list(ACTIVE_STATION_STATUSES)
-
-        placeholders = ",".join("?" for _ in cleaned_statuses)
-        rows = conn.execute(
-            f"""
-            {_BASE_ITEM_SELECT}
-            WHERE oi.station_id IS NOT NULL AND oi.status IN ({placeholders})
-            ORDER BY oi.created_at ASC, oi.id ASC;
-            """,
-            tuple(cleaned_statuses),
-        ).fetchall()
-
-        for row in rows:
-            serialized = _serialize_item_row(row)
-            st_id = serialized.get("station_id")
-            if st_id is not None:
-                board.setdefault(st_id, []).append(serialized)
-        return board
-
-    @classmethod
     def _emit_item_ready_event(
         cls,
         conn: sqlite3.Connection,
