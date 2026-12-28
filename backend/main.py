@@ -18,6 +18,7 @@ from inventory_service import (
     bom_router,
     ingredients_router,
     register_bom_deduction_listener,
+    stocktakes_router,
 )
 from overdue_scheduler import overdue_scheduler
 
@@ -149,4 +150,5 @@ app.include_router(routing_router)
 app.include_router(order_updates_router)
 app.include_router(ingredients_router)
 app.include_router(bom_router)
+app.include_router(stocktakes_router)
 

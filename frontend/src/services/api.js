@@ -288,6 +288,30 @@ export function saveDishBom(menuItemId, lines) {
 }
 
 // ============================================================================
+// Kiểm kê kho cuối ngày (PB-44, PB-45 - InventoryService thật)
+// ============================================================================
+export function getStocktakes() {
+  return request('/api/stocktakes');
+}
+
+export function getStocktake(stocktakeId) {
+  return request(`/api/stocktakes/${stocktakeId}`);
+}
+
+export function createStocktake(lines) {
+  return request('/api/stocktakes', {
+    method: 'POST',
+    body: JSON.stringify({ lines }),
+  });
+}
+
+export function syncStocktake(stocktakeId) {
+  return request(`/api/stocktakes/${stocktakeId}/sync`, {
+    method: 'PUT',
+  });
+}
+
+// ============================================================================
 // Tiến độ chế biến tại trạm & Bưng món (PB-15..PB-18 - KitchenController thật)
 // ============================================================================
 export function getStationItems(stationId) {

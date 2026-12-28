@@ -867,10 +867,259 @@ class InventoryService:
             conn.commit()
         return cls.get_dish_bom(conn, menu_item_id)
 
+    @classmethod
+    def list_stocktakes(cls, conn: sqlite3.Connection) -> List[Dict[str, Any]]:
+        """PB-44: Lấy danh sách các phiên kiểm kê kho (mới nhất trước)."""
+        rows = conn.execute(
+            """
+            SELECT st.id, st.date, st.by_user_id, st.synced,
+                   u.full_name AS by_user_name,
+                   COUNT(sl.id) AS line_count,
+                   SUM(CASE WHEN ABS(sl.counted_qty - sl.system_qty) > 1e-9 THEN 1 ELSE 0 END) AS discrepancy_count
+            FROM Stocktake st
+            LEFT JOIN "User" u ON u.id = st.by_user_id
+            LEFT JOIN StocktakeLine sl ON sl.stocktake_id = st.id
+            GROUP BY st.id, st.date, st.by_user_id, st.synced, u.full_name
+            ORDER BY st.id DESC;
+            """
+        ).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "code": f"KK-{r['id']:03d}",
+                "date": r["date"],
+                "by_user_id": r["by_user_id"],
+                "by_user_name": r["by_user_name"],
+                "synced": bool(r["synced"]),
+                "line_count": int(r["line_count"] or 0),
+                "discrepancy_count": int(r["discrepancy_count"] or 0),
+            }
+            for r in rows
+        ]
+
+    @classmethod
+    def get_stocktake(cls, conn: sqlite3.Connection, stocktake_id: int) -> Dict[str, Any]:
+        """PB-44: Lấy chi tiết một phiên kiểm kê kèm chênh lệch tính từ view `stocktake_lines`."""
+        header = conn.execute(
+            """
+            SELECT st.id, st.date, st.by_user_id, st.synced, u.full_name AS by_user_name
+            FROM Stocktake st
+            LEFT JOIN "User" u ON u.id = st.by_user_id
+            WHERE st.id = ?;
+            """,
+            (stocktake_id,),
+        ).fetchone()
+        if header is None:
+            raise InventoryNotFoundError(f"Không tìm thấy phiên kiểm kê #{stocktake_id}.")
+
+        line_rows = conn.execute(
+            """
+            SELECT stl.id, stl.ingredient_id, i.name AS ingredient_name, i.unit,
+                   stl.system_qty, stl.counted_qty, stl.diff
+            FROM stocktake_lines stl
+            JOIN Ingredient i ON i.id = stl.ingredient_id
+            WHERE stl.stocktake_id = ?
+            ORDER BY stl.ingredient_id ASC;
+            """,
+            (stocktake_id,),
+        ).fetchall()
+
+        lines = [
+            {
+                "id": r["id"],
+                "ingredient_id": r["ingredient_id"],
+                "ingredient_name": r["ingredient_name"],
+                "unit": r["unit"],
+                "system_qty": round(float(r["system_qty"]), 4),
+                "counted_qty": round(float(r["counted_qty"]), 4),
+                "diff": round(float(r["diff"]), 4),
+            }
+            for r in line_rows
+        ]
+        discrepancy_count = sum(1 for ln in lines if abs(ln["diff"]) > 1e-9)
+        return {
+            "id": header["id"],
+            "code": f"KK-{header['id']:03d}",
+            "date": header["date"],
+            "by_user_id": header["by_user_id"],
+            "by_user_name": header["by_user_name"],
+            "synced": bool(header["synced"]),
+            "line_count": len(lines),
+            "discrepancy_count": discrepancy_count,
+            "lines": lines,
+        }
+
+    @classmethod
+    def run_stocktake(
+        cls,
+        conn: sqlite3.Connection,
+        lines: Sequence[Union[Dict[str, Any], BaseModel]],
+        *,
+        by_user_id: Optional[int] = None,
+        commit: bool = True,
+    ) -> Dict[str, Any]:
+        """PB-44: Lưu phiên kiểm kê cuối ngày và tính chênh lệch (system_qty vs counted_qty)."""
+        if not lines:
+            raise InvalidInventoryError("Phiên kiểm kê phải có ít nhất 1 nguyên liệu.")
+
+        parsed_lines: List[Dict[str, Any]] = []
+        seen_ids = set()
+        duplicate_ids: List[int] = []
+        all_ids: List[int] = []
+
+        for raw in lines:
+            entry = raw.model_dump() if isinstance(raw, BaseModel) else dict(raw)
+            ingredient_id = entry.get("ingredient_id")
+            if isinstance(ingredient_id, bool) or not isinstance(ingredient_id, int) or ingredient_id <= 0:
+                raise InvalidInventoryError("Mã nguyên liệu (ingredient_id) phải là số nguyên dương.")
+            counted_qty = _parse_number(entry.get("counted_qty"), "Số lượng đếm thực tế", allow_zero=True)
+
+            if ingredient_id in seen_ids:
+                if ingredient_id not in duplicate_ids:
+                    duplicate_ids.append(ingredient_id)
+            else:
+                seen_ids.add(ingredient_id)
+                all_ids.append(ingredient_id)
+
+            parsed_lines.append({"ingredient_id": ingredient_id, "counted_qty": counted_qty})
+
+        if duplicate_ids:
+            raise InvalidInventoryError(
+                f"Nguyên liệu bị lặp lại trong phiên kiểm kê (ID: {', '.join(map(str, duplicate_ids))})."
+            )
+
+        placeholders = ",".join("?" for _ in all_ids)
+        ing_rows = conn.execute(
+            f"SELECT id, name, stock_qty FROM Ingredient WHERE id IN ({placeholders});",
+            tuple(all_ids),
+        ).fetchall()
+        ing_map = {int(r["id"]): r for r in ing_rows}
+        missing_ids = [iid for iid in all_ids if iid not in ing_map]
+        if missing_ids:
+            raise InvalidInventoryError(
+                f"Không tìm thấy nguyên liệu trong kho (ID: {', '.join(map(str, missing_ids))})."
+            )
+
+        cur = conn.execute(
+            "INSERT INTO Stocktake (by_user_id, synced) VALUES (?, 0);",
+            (by_user_id,),
+        )
+        stocktake_id = cur.lastrowid
+
+        for line in parsed_lines:
+            sys_qty = round(float(ing_map[line["ingredient_id"]]["stock_qty"]), 4)
+            conn.execute(
+                """
+                INSERT INTO StocktakeLine (stocktake_id, ingredient_id, system_qty, counted_qty)
+                VALUES (?, ?, ?, ?);
+                """,
+                (stocktake_id, line["ingredient_id"], sys_qty, line["counted_qty"]),
+            )
+
+        if commit:
+            conn.commit()
+        return cls.get_stocktake(conn, stocktake_id)
+
+    @classmethod
+    def sync_stocktake(
+        cls,
+        conn: sqlite3.Connection,
+        stocktake_id: int,
+        *,
+        by_user_id: Optional[int] = None,
+        commit: bool = True,
+    ) -> Dict[str, Any]:
+        """PB-45: Đồng bộ tồn kho bằng số thực tế của phiên kiểm kê (R06, R08; chỉ chạy 1 lần)."""
+        header = conn.execute(
+            "SELECT id, synced FROM Stocktake WHERE id = ?;",
+            (stocktake_id,),
+        ).fetchone()
+        if header is None:
+            raise InventoryNotFoundError(f"Không tìm thấy phiên kiểm kê #{stocktake_id}.")
+        if header["synced"] == 1:
+            raise InventoryConflictError(
+                f"Phiên kiểm kê KK-{stocktake_id:03d} đã được đồng bộ trước đó — không thể đồng bộ lại."
+            )
+
+        # Cập nhật nguyên tử chống bấm lặp đồng thời
+        lock_cur = conn.execute(
+            "UPDATE Stocktake SET synced = 1 WHERE id = ? AND synced = 0;",
+            (stocktake_id,),
+        )
+        if lock_cur.rowcount != 1:
+            raise InventoryConflictError(
+                f"Phiên kiểm kê KK-{stocktake_id:03d} đã được đồng bộ trước đó — không thể đồng bộ lại."
+            )
+
+        line_rows = conn.execute(
+            """
+            SELECT stl.ingredient_id, stl.system_qty, stl.counted_qty, stl.diff,
+                   i.name AS ingredient_name, i.min_threshold, i.low_alerted, i.stock_qty AS live_stock_qty
+            FROM stocktake_lines stl
+            JOIN Ingredient i ON i.id = stl.ingredient_id
+            WHERE stl.stocktake_id = ?
+            ORDER BY stl.ingredient_id ASC;
+            """,
+            (stocktake_id,),
+        ).fetchall()
+
+        updated_count = 0
+        synced_movements_count = 0
+        low_alert_reset_ids: List[int] = []
+        code = f"KK-{stocktake_id:03d}"
+
+        for row in line_rows:
+            ingredient_id = int(row["ingredient_id"])
+            counted_qty = round(float(row["counted_qty"]), 4)
+            live_qty = round(float(row["live_stock_qty"]), 4)
+            threshold = float(row["min_threshold"])
+            qty_delta = round(counted_qty - live_qty, 4)
+
+            next_low_alerted = 0 if counted_qty >= threshold else int(row["low_alerted"])
+            if row["low_alerted"] == 1 and next_low_alerted == 0:
+                low_alert_reset_ids.append(ingredient_id)
+
+            conn.execute(
+                """
+                UPDATE Ingredient
+                SET stock_qty = ?, low_alerted = ?
+                WHERE id = ?;
+                """,
+                (counted_qty, next_low_alerted, ingredient_id),
+            )
+            updated_count += 1
+
+            # R08: Ghi nhận StockMovement loại 'stocktake' khi tồn thay đổi
+            if abs(qty_delta) > 1e-9:
+                conn.execute(
+                    """
+                    INSERT INTO StockMovement (ingredient_id, type, qty_delta, by_user_id, note)
+                    VALUES (?, 'stocktake', ?, ?, ?);
+                    """,
+                    (
+                        ingredient_id,
+                        qty_delta,
+                        by_user_id,
+                        f"Đồng bộ kiểm kê {code} (hệ thống {live_qty:g} → thực tế {counted_qty:g})",
+                    ),
+                )
+                synced_movements_count += 1
+
+        if commit:
+            conn.commit()
+
+        detail = cls.get_stocktake(conn, stocktake_id)
+        detail["updated_count"] = updated_count
+        detail["synced_movements_count"] = synced_movements_count
+        detail["low_alert_reset_ids"] = low_alert_reset_ids
+        return detail
+
     # Alias camelCase khớp sơ đồ lớp tài liệu thiết kế (Phần VI mục 2)
     receiveStock = receive_stock
     adjustStock = adjust_stock
     deductStockByBom = deduct_stock_by_bom
+    runStocktake = run_stocktake
+    syncStocktake = sync_stocktake
 
 
 def _on_item_ready_deduct_stock(
@@ -938,6 +1187,19 @@ class BomSaveRequest(BaseModel):
     lines: List[BomLineInput] = Field(default_factory=list, description="Danh sách định lượng BOM")
 
 
+class StocktakeLineInput(BaseModel):
+    """Một dòng đếm thực tế trong phiên kiểm kê (PB-44)."""
+
+    ingredient_id: int = Field(..., gt=0, description="ID nguyên liệu")
+    counted_qty: float = Field(..., ge=0, description="Số lượng đếm thực tế (>= 0)")
+
+
+class StocktakeCreateRequest(BaseModel):
+    """Payload tạo phiên kiểm kê cuối ngày (PB-44)."""
+
+    lines: List[StocktakeLineInput] = Field(..., min_length=1, description="Danh sách số đếm thực tế")
+
+
 ingredients_router = APIRouter(prefix="/api/ingredients", tags=["Ingredients"])
 
 
@@ -987,6 +1249,7 @@ def create_ingredient_endpoint(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
+
 @ingredients_router.put("/{ingredient_id}")
 def update_ingredient_endpoint(
     ingredient_id: int,
@@ -1009,6 +1272,7 @@ def update_ingredient_endpoint(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except InvalidInventoryError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
 
 
 @ingredients_router.delete("/{ingredient_id}")
@@ -1062,6 +1326,7 @@ def receive_stock_endpoint(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
+
 @ingredients_router.post("/{ingredient_id}/adjust")
 def adjust_stock_endpoint(
     ingredient_id: int,
@@ -1082,6 +1347,7 @@ def adjust_stock_endpoint(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     except InvalidInventoryError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
 
 
 bom_router = APIRouter(prefix="/api/bom", tags=["BOM"])
@@ -1133,3 +1399,65 @@ def save_dish_bom_endpoint(
     except InvalidInventoryError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
+
+
+
+stocktakes_router = APIRouter(prefix="/api/stocktakes", tags=["Stocktake"])
+
+
+@stocktakes_router.get("")
+def list_stocktakes_endpoint(
+    _current_user: User = Depends(require_head_chef),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """PB-44: Bếp trưởng xem danh sách các phiên kiểm kê."""
+    return InventoryService.list_stocktakes(db)
+
+
+@stocktakes_router.get("/{stocktake_id}")
+def get_stocktake_endpoint(
+    stocktake_id: int,
+    _current_user: User = Depends(require_head_chef),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """PB-44: Xem chi tiết bảng chênh lệch của một phiên kiểm kê."""
+    try:
+        return InventoryService.get_stocktake(db, stocktake_id)
+    except InventoryNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+
+@stocktakes_router.post("", status_code=status.HTTP_201_CREATED)
+def create_stocktake_endpoint(
+    body: StocktakeCreateRequest,
+    current_user: User = Depends(require_head_chef),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """PB-44: Lưu phiên kiểm kê và tính chênh lệch (tồn hệ thống vs thực tế)."""
+    try:
+        return InventoryService.run_stocktake(
+            db,
+            body.lines,
+            by_user_id=current_user.id,
+        )
+    except InvalidInventoryError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@stocktakes_router.put("/{stocktake_id}/sync")
+def sync_stocktake_endpoint(
+    stocktake_id: int,
+    current_user: User = Depends(require_head_chef),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """PB-45: Đồng bộ tồn kho theo số thực tế của phiên kiểm kê (chỉ chạy 1 lần)."""
+    try:
+        return InventoryService.sync_stocktake(
+            db,
+            stocktake_id,
+            by_user_id=current_user.id,
+        )
+    except InventoryNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except InventoryConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
