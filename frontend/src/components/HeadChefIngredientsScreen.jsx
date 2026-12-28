@@ -512,10 +512,10 @@ export default function HeadChefIngredientsScreen({
                         {it.name}
                       </span>
                       <span
-                        className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded ${
+                        className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded border ${
                           isNegative
-                            ? 'bg-rose-600 text-white'
-                            : 'bg-amber-100 text-amber-900'
+                            ? 'bg-rose-600 text-white border-rose-700'
+                            : 'bg-rose-100 text-rose-800 border-rose-200'
                         }`}
                       >
                         {isNegative ? 'Âm kho' : 'Sắp hết'}

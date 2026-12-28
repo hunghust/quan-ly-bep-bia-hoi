@@ -1,269 +1,167 @@
 # 🍻 Hệ Thống Quản Lý Bếp Ở Nhà Hàng Bia Hơi
 
-> **Môn học**: Quản trị dự án Công nghệ Thông tin
-> **Nhóm thực hiện**: Nhóm 13
-> **Đề tài**: Xây dựng hệ thống quản lý bếp ở nhà hàng bia hơi
-> **Thời gian thực hiện**: 3 Sprints (6 tuần)
+> **Môn học**: Quản trị dự án Công nghệ Thông tin  
+> **Nhóm thực hiện**: Nhóm 13  
+> **Đề tài**: Xây dựng hệ thống quản lý bếp ở nhà hàng bia hơi  
+> **Phạm vi hoàn thành**: Đầy đủ **3 Sprints** (`PB-01` → `PB-50`, 100% tính năng cốt lõi & kiểm thử)
 
 ---
 
 ## 📌 1. Giới Thiệu Dự Án
 
-Hệ thống hỗ trợ nhà hàng bia hơi vận hành khu vực bếp theo thời gian thực (Real-time Kitchen Display System), giải quyết triệt để bài toán:
+Hệ thống hỗ trợ nhà hàng bia hơi vận hành khu vực bếp theo thời gian thực (Real-time Kitchen Display System):
 
-- Tự động tiếp nhận và điều phối đơn gọi món từ nhân viên phục vụ (Waiter) xuống đúng từng trạm bếp chuyên biệt (Nướng, Xào/Chảo, Bia/Đồ nguội, Chiên/Khai vị).
-- Bếp trưởng (Head Chef) kiểm soát tải toàn bếp, duyệt đơn và điều chuyển linh hoạt khi trạm bị quá tải.
-- Đầu bếp từng trạm (Line Cook) xem vé món theo thứ tự FIFO, cập nhật trạng thái làm món và cảnh báo trễ giờ nấu (> 10 phút).
-- Tự động trừ kho nguyên liệu theo định lượng món ăn (BOM) ngay khi món hoàn thành ("ready") và cảnh báo kịp thời khi nguyên liệu chạm ngưỡng an toàn.
+- **Nhân viên phục vụ (Waiter — `MH-W1`, `MH-W2`)**: tạo order mới, xem trạng thái từng món theo bàn, gửi yêu cầu cập nhật (thêm/huỷ/sửa ghi chú/làm lại), khoá tự động món hết hàng (`R03`) và xác nhận đã bưng món (`ready → completed`).
+- **Bếp trưởng (Head Chef — `MH-B1`..`MH-B7`)**: duyệt & tách đơn về trạm (`R02`), xem sơ đồ 4 trạm & điều chuyển món `pending` (`R01`), duyệt diff cập nhật đơn 3 nhóm (`R01`/`R04`), quản lý thực đơn & báo hết/mở bán lại (`R03`), quản lý nguyên liệu kho / nhập kho / điều chỉnh / lịch sử biến động (`R06`, `R08`), khai báo định mức BOM, và kiểm kê đồng bộ tồn cuối ngày.
+- **Đầu bếp trạm (Line Cook — `MH-K1`)**: xem hàng đợi FIFO của riêng trạm (`R09`), bấm `Nhận món` (`cooking`) kèm đếm ngược 10 phút & cảnh báo quá giờ (`R07`), bấm `Hoàn thành` (`ready`) tự động trừ kho theo BOM trong cùng giao dịch (`R05`).
 
-> 📖 **Tài liệu Phân tích & Thiết kế Hệ thống (Use Case, Quy tắc R01–R11, Sơ đồ lớp, Trạng thái, Tuần tự, ERD & Danh sách màn hình):**  
-> 👉 Xem trực tiếp tại: [**docs/Phân tích thiết kế hệ thống bếp bia hơi.md**](./docs/Ph%C3%A2n%20t%C3%ADch%20thi%E1%BA%BFt%20k%E1%BA%BF%20h%E1%BB%87%20th%E1%BB%91ng%20b%E1%BA%BFp%20bia%20h%C6%A1i.md)
-
----
-
-## 🛠️ 2. Ngăn Xếp Công Nghệ (Tech Stack)
-
-| Thành phần         | Công nghệ lựa chọn                            | Mục đích sử dụng                                                                                                                             |
-| :------------------- | :------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Frontend**   | **React 19 + Tailwind CSS + Vite**          | Giao diện hiện đại, tốc độ phản hồi cực nhanh, dễ chia layout theo 3 vai trò (Phục vụ, Bếp trưởng, Đầu bếp line).             |
-| **Backend**    | **Python FastAPI + Uvicorn**                | Hiệu năng cao, async I/O native, tích hợp sẵn Swagger/OpenAPI docs tại `/docs`.                                                           |
-| **Database**   | **SQLite 3 (Bật WAL Mode & Foreign Keys)** | Nhẹ, không cần cài server rời, chế độ WAL (Write-Ahead Logging) cho phép nhiều màn hình đọc/ghi đồng thời không gây lock CSDL. |
-| **Giao thức** | REST API + Polling định kỳ (2-3s)              | Đồng bộ trạng thái món và thông báo thời gian thực giữa các màn hình.                                                              |
+> 📖 **Tài liệu đi kèm:**
+> - Thiết kế hệ thống: [**docs/Phân tích thiết kế hệ thống bếp bia hơi.md**](./docs/Ph%C3%A2n%20t%C3%ADch%20thi%E1%BA%BFt%20k%E1%BA%BF%20h%E1%BB%87%20th%E1%BB%91ng%20b%E1%BA%BFp%20bia%20h%C6%A1i.md)
+> - Kịch bản demo 10 phút & checklist nghiệm thu: [**docs/Kich_Ban_Demo_Va_Checklist.md**](./docs/Kich_Ban_Demo_Va_Checklist.md)
 
 ---
 
-## 🌳 3. Quy Ước & Hướng Dẫn Làm Việc Với Git (Dành Cho Cả Nhóm)
+## 🛠️ 2. Ngăn Xếp Công Nghệ
 
-Để 3 thành viên làm việc song song không bị đè code hay xung đột (conflict), cả nhóm tuân thủ chặt chẽ quy trình chuẩn dưới đây.
-
-### 3.1. Hiểu nhanh cấu trúc 3 loại nhánh Git
-
-- **`main`**: Nhánh sản phẩm ổn định nhất, dùng để báo cáo tiến độ và nghiệm thu với Giảng viên. **Tuyệt đối không commit trực tiếp lên main**.
-- **`develop`**: Nhánh làm việc chung của cả nhóm. Toàn bộ tính năng sau khi code và test xong sẽ được gộp về đây.
-- **`feature/<mã-việc>-<tên-ngắn>`**: Nhánh làm việc riêng của từng bạn cho từng đầu việc cụ thể (ví dụ: `feature/pb-04-notification`, `feature/pb-05-layout`). Mỗi người code trên một nhánh riêng nên không bao giờ sợ làm hỏng code của nhau.
-
----
-
-### 3.2. Quy trình 7 bước từ A đến Z cho thành viên khi nhận việc
-
-#### 👉 Bước 1: Tải (Clone) dự án về máy (Chỉ cần làm 1 lần đầu tiên)
-
-Mở terminal trên máy bạn (PowerShell, Command Prompt hoặc Git Bash) và chạy:
-
-```bash
-# 1. Tải toàn bộ mã nguồn về máy
-git clone https://github.com/hunghust/quan-ly-bep-bia-hoi.git
-
-# 2. Đi vào thư mục dự án
-cd quan-ly-bep-bia-hoi
-
-# 3. Chuyển sang nhánh làm việc chính develop
-git checkout develop
-```
-
-#### 👉 Bước 2: Cập nhật code mới nhất từ nhánh `develop` (Khi bắt đầu một đầu việc MỚI)
-
-Khi bạn chuẩn bị nhận một đầu việc mới, hãy kéo code mới nhất từ nhánh `develop` về trước khi tách nhánh:
-
-```bash
-# 1. Chuyển sang nhánh develop
-git checkout develop
-
-# 2. Kéo code mới nhất mà nhóm đã gộp về máy
-git pull origin develop
-```
-
-#### 👉 Bước 3: Tách một nhánh riêng cho phần việc mới của mình
-
-Giả sử bạn được giao làm **PB-04 (Hệ thống thông báo)**, hãy tạo nhánh riêng:
-
-```bash
-git checkout -b feature/pb-04-notification
-```
-
-*(Nếu bạn làm PB-05 thì đặt tên là: `feature/pb-05-layout`)*  
-*💡 Ý nghĩa: Lệnh này tạo ra một bản sao độc lập từ `develop` để bạn tha hồ code trên máy mình mà không sợ ảnh hưởng đến ai.*
-
-> 💡 **LƯU Ý QUAN TRỌNG: Nếu bạn chỉ đang làm tiếp công việc dở dang của hôm trước**:  
-> Bạn **KHÔNG CẦN** làm Bước 2 và Bước 3 (không gõ lệnh `checkout -b` tạo nhánh mới nữa). Thay vào đó, bạn chỉ cần:  
-> 1. Quay lại nhánh cũ đang làm dở (nếu trước đó lỡ nhảy sang nhánh khác):  
->    `git checkout feature/pb-04-notification` *(Lưu ý: KHÔNG có chữ `-b`)*  
-> 2. *(Tùy chọn)* Kéo code mới nhất từ `develop` gộp vào nhánh của bạn nếu nhóm vừa có cập nhật mới:  
->    `git pull origin develop`  
-> 3. Cứ thế mở VS Code lên code tiếp cho đến khi hoàn thành!
-
-#### 👉 Bước 4: Tiến hành viết code và chạy thử
-
-- **Nếu bạn làm Backend (PB-04,...)**:
-
-  - Viết các đường dẫn API trong thư mục `backend/` (có thể viết trong `backend/main.py` hoặc tách thành các module theo đúng tên lớp BCE trong tài liệu thiết kế như `auth_controller.py`, `order_controller.py`, `station_routing_service.py`, `kitchen_controller.py`, `notification_service.py`, `order_item.py`...).
-  - Khi cần đọc/ghi dữ liệu, sử dụng kết nối CSDL SQLite đã cấu hình sẵn trong `database.py` (đã bật WAL mode và foreign keys). Lưu ý đặt tên bảng trùng từ khóa SQL (`"User"`, `"Order"`) trong dấu nháy kép.
-  - Viết unit test bằng `pytest` (đặc biệt cho máy trạng thái `PB-14` và so khớp diff `PB-26`).
-- **Nếu bạn làm Frontend (PB-05,...)**:
-
-  - Bạn phụ trách Frontend sẽ tạo và viết các file `.jsx` chứa giao diện các thành phần màn hình trong thư mục `frontend/src/components/`, rồi gọi hiển thị trong `App.jsx` để ghép các thành phần đó lại.
-  - Trong React, giao diện không viết dồn vào một file mà được chia nhỏ thành các "khối Lego" gọi là **Components** (mỗi file `.jsx` là một thành phần màn hình độc lập).
-- Khởi động server chạy thử trực quan trên máy theo hướng dẫn ở **Mục 4**.
-
-#### 👉 Bước 5: Lưu lại các thay đổi (Commit)
-
-Khi hoàn thành một phần việc hoặc cuối ngày làm việc:
-
-```bash
-# 1. Xem lại những file mình đã sửa (hiện màu đỏ)
-git status
-
-# 2. Gom tất cả các file đã sửa
-git add .
-
-# 3. Đóng gói và ghi chú nội dung công việc theo chuẩn "PB-xx: Mô tả"
-git commit -m "PB-04: Xay dung API polling danh sach thong bao cho bep"
-```
-
-#### 👉 Bước 6: Đẩy nhánh của mình lên GitHub
-
-```bash
-git push -u origin feature/pb-04-notification
-```
-
-*💡 Lưu ý: Lệnh này chỉ đẩy nhánh riêng của bạn lên GitHub, không hề ảnh hưởng đến nhánh chính của dự án.*
-
-#### 👉 Bước 7: Tạo Pull Request (Yêu cầu gộp code) trên GitHub
-
-1. Mở trình duyệt vào repo GitHub của nhóm: **[https://github.com/hunghust/quan-ly-bep-bia-hoi](https://github.com/hunghust/quan-ly-bep-bia-hoi)**.
-2. Ngay ở đầu trang, bạn sẽ thấy một **thanh màu vàng nổi bật** báo nhánh của bạn vừa được push, bấm vào nút:👉 **`Compare & pull request`**
-3. Kiểm tra xem dòng trên cùng có đúng là:`base: develop` $\leftarrow$ `compare: feature/pb-04-notification`
-4. Bấm nút màu xanh **`Create pull request`** là xong! Nhắn tin lên nhóm báo Trưởng nhóm vào kiểm tra và duyệt gộp.
+| Thành phần | Công nghệ lựa chọn | Mục đích |
+| :--- | :--- | :--- |
+| **Frontend** | **React 19 + Tailwind CSS + Vite** | Giao diện sáng ấm áp, responsive Mobile/Tablet/Desktop, polling tuần tự mỗi `2.5s`. |
+| **Backend** | **Python FastAPI + Uvicorn** | REST API hiệu năng cao, Swagger UI tại `/docs`, tác vụ nền `OverdueScheduler`. |
+| **Database** | **SQLite 3 (WAL Mode & Foreign Keys)** | Không cần cài DB rời, hỗ trợ nhiều màn hình đọc/ghi đồng thời không khoá CSDL (`NFR-03`). |
+| **Xác thực** | **Token ký HMAC + bcrypt** | Phân quyền chặt theo vai trò (`R10`), mật khẩu băm an toàn. |
 
 ---
 
-### 3.3. Dành cho Trưởng nhóm (Leader): Kiểm tra và duyệt code
+## 🚀 3. Hướng Dẫn Cài Đặt & Chạy Từ Đầu Trên Máy Mới (`NFR-08`)
 
-Khi một thành viên tạo Pull Request (PR), Trưởng nhóm thực hiện:
+### Yêu cầu môi trường
+- **Python**: 3.10 trở lên (khuyến nghị 3.11–3.13)
+- **Node.js**: 18 trở lên (khuyến nghị 20/22)
+- **Git**
 
-1. **(Tùy chọn) Kéo nhánh của bạn đó về máy mình chạy thử trước khi duyệt**:
-   ```bash
-   git fetch origin
-   git checkout feature/pb-04-notification
-   # Chạy backend / frontend test trực quan trên trình duyệt
-   # Test xong thì quay về develop:
-   git checkout develop
-   ```
-2. **Duyệt và Gộp code trên GitHub**:
-   - Vào tab **Pull requests** trên GitHub $\rightarrow$ Chọn PR của bạn đó.
-   - Bấm xem tab **Files changed** để kiểm tra các dòng code mới.
-   - Bấm nút xanh to: **`Merge pull request`** $\rightarrow$ bấm **`Confirm merge`**.
-     👉 Toàn bộ code tính năng mới sẽ tự động được gộp hoàn hảo vào nhánh `develop`!
-
----
-
-## 🚀 4. Hướng Dẫn Cài Đặt & Chạy Trên Máy Cá Nhân (Local)
-
-### Yêu cầu môi trường:
-
-- **Python**: Phiên bản 3.10 trở lên.
-- **Node.js**: Phiên bản 18 trở lên (khuyên dùng Node 20/22).
-- **Git**: Đã cài đặt trên máy.
-
----
-
-### Bước 1: Clone Repository (Chỉ làm 1 lần đầu)
-
+### Bước 1: Clone mã nguồn
 ```bash
 git clone https://github.com/hunghust/quan-ly-bep-bia-hoi.git
 cd quan-ly-bep-bia-hoi
-git checkout develop
+git checkout main   # Hoặc develop nếu cần bản mới nhất đang phát triển
 ```
 
----
-
-### Bước 2: Cài Đặt & Chạy Backend (FastAPI)
-
-Mở cửa sổ **Terminal 1**:
-
+### Bước 2: Cài đặt & chạy Backend (Terminal 1)
 ```bash
 cd backend
-
-# 1. Tạo môi trường ảo Python (chỉ chạy lần đầu)
 python -m venv venv
 
-# 2. Kích hoạt môi trường ảo:
-# Trên Windows PowerShell:
+# Kích hoạt venv:
+# Windows PowerShell:
 .\venv\Scripts\Activate.ps1
-# Hoặc trên Command Prompt (cmd):
+# Windows CMD:
 # .\venv\Scripts\activate.bat
-# Trên macOS / Linux:
+# macOS / Linux:
 # source venv/bin/activate
 
-# 3. Cài đặt các thư viện cần thiết
 pip install -r requirements.txt
-
-# 4. Khởi chạy FastAPI Server (tự động nạp CSDL SQLite WAL và dữ liệu mẫu)
 uvicorn main:app --reload --port 8000
 ```
+- **API Docs (Swagger UI)**: `http://localhost:8000/docs`
+- **Health Check**: `http://localhost:8000/api/health`
+- *(Khi demo cảnh báo quá giờ nhanh, có thể đặt biến môi trường trước khi chạy server, ví dụ PowerShell: `$env:OVERDUE_MINUTES="0.5"; $env:OVERDUE_SCAN_INTERVAL_SECONDS="5"; uvicorn main:app --port 8000`)*
 
-- API Docs (Swagger UI trực quan): **`http://localhost:8000/docs`**
-- API Health Check: **`http://localhost:8000/api/health`**
-
----
-
-### Bước 3: Cài Đặt & Chạy Frontend (React + Vite)
-
-Mở cửa sổ **Terminal 2**:
-
+### Bước 3: Cài đặt & chạy Frontend (Terminal 2)
 ```bash
 cd frontend
-
-# 1. Cài đặt thư viện npm (chỉ chạy lần đầu)
 npm install
-
-# 2. Khởi chạy server phát triển
 npm run dev
 ```
+- **Giao diện web**: `http://localhost:5173`
 
-- Truy cập giao diện ứng dụng tại: **`http://localhost:5173`**
+> 💡 **Lưu ý dữ liệu mẫu:** Khi `backend/kitchen.db` chưa tồn tại, `init_db()` sẽ tự động tạo đủ 13 bảng (kèm migration idempotent `migrations.py`) và nạp dữ liệu mẫu (4 trạm, 7 tài khoản, 11 món ăn, 8 nguyên liệu, 9 dòng định mức BOM).
 
 ---
 
-## 👥 5. Tài Khoản Đăng Nhập Thử Nghiệm (Seed Data PB-03)
+## 🧪 4. Chạy Kiểm Thử Tự Động, Lint & Build
 
-Hệ thống đã nạp sẵn dữ liệu mẫu trong `backend/init_db.sql`:
+```bash
+# Backend — toàn bộ unit test, API test, R01–R11, E2E và concurrency SQLite WAL
+cd backend
+.\venv\Scripts\pytest.exe -v
+
+# Frontend — kiểm tra lint (oxlint) và đóng gói sản xuất (vite build)
+cd frontend
+npm run lint
+npm run build
+```
+
+---
+
+## 👥 5. Tài Khoản Đăng Nhập Mẫu (`PB-03`)
 
 > **Mật khẩu mặc định cho toàn bộ tài khoản:** `123456`
 
-| Tên đăng nhập        | Vai trò (`role`)                | Trạm phụ trách                        | Họ và tên        |
-| :----------------------- | :--------------------------------- | :--------------------------------------- | :------------------ |
-| **`bep_truong`** | `head_chef` (Bếp trưởng)      | Toàn hệ thống                         | Nguyễn Văn Hùng  |
-| **`bep_nuong`**  | `line_cook` (Đầu bếp trạm)   | **ST01** - Trạm Nướng           | Trần Đình Trọng |
-| **`bep_xao`**    | `line_cook` (Đầu bếp trạm)   | **ST02** - Trạm Xào & Chảo      | Lê Văn Nam        |
-| **`bep_bia`**    | `line_cook` (Nhân viên quầy)  | **ST03** - Quầy Bia & Món Lạnh  | Hoàng Minh Đức   |
-| **`bep_chien`**  | `line_cook` (Đầu bếp trạm)   | **ST04** - Trạm Chiên & Khai Vị | Vũ Quốc Anh       |
-| **`waiter_01`**  | `waiter` (Nhân viên phục vụ) | Khu vực sảnh bàn                      | Phạm Minh Tuấn    |
-| **`waiter_02`**  | `waiter` (Nhân viên phục vụ) | Khu vực tầng 2 / VIP                   | Đỗ Thúy Hằng    |
+| Tên đăng nhập | Vai trò | Trạm phụ trách | Họ và tên | Màn hình chính |
+| :--- | :--- | :--- | :--- | :--- |
+| **`bep_truong`** | `head_chef` | Toàn hệ thống | Nguyễn Văn Hùng | `MH-B1` → `MH-B7` |
+| **`bep_nuong`** | `line_cook` | **ST01** – Trạm Nướng | Trần Đình Trọng | `MH-K1` |
+| **`bep_xao`** | `line_cook` | **ST02** – Trạm Xào & Chảo | Lê Văn Nam | `MH-K1` |
+| **`bep_bia`** | `line_cook` | **ST03** – Quầy Bia & Món Lạnh | Hoàng Minh Đức | `MH-K1` |
+| **`bep_chien`** | `line_cook` | **ST04** – Trạm Chiên & Khai Vị | Vũ Quốc Anh | `MH-K1` |
+| **`waiter_01`** | `waiter` | Sảnh tầng 1 | Phạm Minh Tuấn | `MH-W1`, `MH-W2` |
+| **`waiter_02`** | `waiter` | Tầng 2 / VIP | Đỗ Thúy Hằng | `MH-W1`, `MH-W2` |
 
 ---
 
 ## 📂 6. Cấu Trúc Thư Mục Dự Án
 
-```
+```text
 quan-ly-bep-bia-hoi/
-├── .gitignore              # Bỏ qua node_modules, venv, file CSDL .db, cache...
-├── README.md               # Tài liệu hướng dẫn & quy chuẩn nhóm
+├── README.md
 ├── docs/
-│   └── Phân tích thiết kế hệ thống bếp bia hơi.md  # Tài liệu OOAD/UML chuẩn (Use Case, ERD, BCE, Sơ đồ)
+│   ├── Phân tích thiết kế hệ thống bếp bia hơi.md
+│   └── Kich_Ban_Demo_Va_Checklist.md     # Kịch bản demo 10 phút, checklist PB-46 & ma trận R01–R11
 ├── backend/
-│   ├── database.py         # Kết nối SQLite, cấu hình WAL Mode, hàm init_db()
-│   ├── init_db.sql         # Kịch bản DDL 12 bảng & nạp dữ liệu mẫu ban đầu
-│   ├── main.py             # FastAPI App, CORS, Health Check & REST endpoints
-│   ├── requirements.txt    # Danh sách thư viện Python (FastAPI, Uvicorn, Pydantic...)
-│   └── kitchen.db          # File SQLite sinh tự động (được gitignore loại trừ)
+│   ├── main.py                           # FastAPI app, lifespan (init_db, OverdueScheduler, BOM listener)
+│   ├── database.py                       # Kết nối SQLite WAL, foreign keys, SEED_TABLES
+│   ├── init_db.sql                       # DDL + dữ liệu mẫu ban đầu
+│   ├── migrations.py                     # Migration idempotent bổ sung bảng Kho/BOM/OrderUpdateRequest
+│   ├── auth_controller.py                # Đăng nhập/đăng xuất/xác thực token & RBAC (R10)
+│   ├── notification_service.py           # Dịch vụ thông báo polling 8 loại (R11)
+│   ├── menu_controller.py                # CRUD thực đơn & báo hết/mở lại món (R03)
+│   ├── order_item.py                     # Thực thể & máy trạng thái trung tâm + ItemStatusLog (NFR-05/06)
+│   ├── order_controller.py               # Tạo/xem/xác nhận/cập nhật order (R02, R03, A2)
+│   ├── station_routing_service.py        # Tách trạm, điều chuyển, tính & áp dụng diff 3 nhóm (R01, R02, R04)
+│   ├── kitchen_controller.py             # Màn hình trạm FIFO, nấu/xong/bưng & hook item_ready (R09)
+│   ├── inventory_service.py              # Nguyên liệu, BOM, nhập/điều chỉnh/trừ kho, cảnh báo thấp & kiểm kê (R05–R08)
+│   ├── overdue_scheduler.py              # Tác vụ nền cảnh báo món nấu quá 10 phút (R07)
+│   ├── requirements.txt
+│   └── tests/                            # Toàn bộ bộ kiểm thử tự động pytest (R01–R11, E2E, WAL)
 └── frontend/
-    ├── index.html          # HTML entry point với tiêu đề tiếng Việt
-    ├── package.json        # Danh sách thư viện React 19, Tailwind CSS, Vite
-    ├── vite.config.js      # Cấu hình Vite, Tailwind CSS plugin và reverse proxy /api
+    ├── package.json
+    ├── vite.config.js
     └── src/
-        ├── App.jsx         # Giao diện tổng quan Sprint 1, kiểm tra kết nối API
-        ├── index.css       # Tailwind CSS import
-        ├── main.jsx        # Điểm gắn ứng dụng React
-        └── components/     # Thư mục chứa các thành phần giao diện (PB-05)
+        ├── App.jsx
+        ├── services/api.js
+        ├── constants/navigation.js
+        ├── utils/time.js
+        └── components/
+            ├── AppLayout.jsx             # Header + điều hướng vai trò + responsive
+            ├── NotificationBell.jsx      # Chuông thông báo polling
+            ├── ConfirmModal.jsx
+            ├── DishCard.jsx
+            ├── LoginScreen.jsx
+            ├── WaiterOrderScreen.jsx     # MH-W1: Tạo order & khóa món hết hàng
+            ├── WaiterReadyScreen.jsx     # MH-W2: Món cần bưng & sửa/thêm/huỷ order
+            ├── HeadChefPendingScreen.jsx # MH-B1: Duyệt & tách đơn
+            ├── ChefStationOverviewScreen.jsx # MH-B2: Sơ đồ trạm nhóm theo bàn & điều chuyển món
+            ├── HeadChefUpdatesScreen.jsx # MH-B3: Duyệt diff 3 nhóm cập nhật order
+            ├── HeadChefMenuScreen.jsx    # MH-B4: Quản lý thực đơn & nút Hết hàng/Mở lại
+            ├── HeadChefIngredientsScreen.jsx # MH-B5: Nguyên liệu, nhập/điều chỉnh/lịch sử & sắp hết
+            ├── HeadChefBomScreen.jsx     # MH-B6: Khai báo & cập nhật định mức BOM
+            ├── HeadChefStocktakeScreen.jsx # MH-B7: Kiểm kê & đồng bộ tồn cuối ngày
+            └── LineCookKdsScreen.jsx     # MH-K1: Hàng đợi FIFO trạm bếp & cảnh báo quá giờ
 ```
+
+---
+
+## 🌳 7. Quy Ước Làm Việc Với Git (Tóm Tắt)
+
+- **`main`**: nhánh ổn định cuối mỗi Sprint / bàn giao. Không commit trực tiếp lên `main`.
+- **`develop`**: nhánh tích hợp chung. Mọi tính năng đều tách nhánh `feature/<mã-việc>-<tên-ngắn>` từ `develop`, kiểm thử xanh rồi tạo Pull Request gộp ngược vào `develop`.

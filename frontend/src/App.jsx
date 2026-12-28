@@ -209,6 +209,7 @@ export default function App() {
   function handleSelectPage(pageId) {
     if (!currentUser) return;
     setActivePage(pageId);
+    setStatusMessage('');
     const nextHash = getHashForPage(currentUser.role, pageId);
     if (window.location.hash !== nextHash) {
       window.location.hash = nextHash;

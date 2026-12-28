@@ -42,7 +42,8 @@ export default function AppLayout({
                   Bếp Bia Hơi Hà Nội
                 </h1>
                 <span
-                  className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                  title={backendHealthy ? 'Máy chủ sẵn sàng' : 'Mất kết nối máy chủ'}
+                  className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-1.5 sm:px-2 py-0.5 rounded-full border shrink-0 ${
                     backendHealthy
                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                       : 'bg-rose-50 text-rose-700 border-rose-200'
@@ -53,7 +54,7 @@ export default function AppLayout({
                       backendHealthy ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
                     }`}
                   />
-                  <span className="hidden xs:inline sm:inline">
+                  <span className="hidden sm:inline">
                     {backendHealthy ? 'Sẵn sàng' : 'Ngoại tuyến'}
                   </span>
                 </span>
@@ -88,7 +89,10 @@ export default function AppLayout({
         {/* Thanh điều hướng theo vai trò + Chuyển vai trò thử nghiệm */}
         <div className="border-t border-stone-200/80 bg-amber-50/45">
           <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 flex flex-col md:flex-row md:items-center md:justify-between gap-2">
-            <nav className="flex flex-wrap items-center gap-2" aria-label="Điều hướng theo vai trò">
+            <nav
+              className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 sm:gap-2 overflow-x-auto pb-0.5 xl:pb-0"
+              aria-label="Điều hướng theo vai trò"
+            >
               {navItems.map((item) => {
                 const isActive = activePage === item.id;
                 return (
@@ -96,7 +100,7 @@ export default function AppLayout({
                     key={item.id}
                     type="button"
                     onClick={() => onSelectPage(item.id)}
-                    className={`min-h-[44px] px-3.5 sm:px-4 py-2 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-2 transition cursor-pointer whitespace-nowrap ${
+                    className={`min-h-[42px] px-3 xl:px-3.5 py-1.5 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
                       isActive
                         ? 'bg-amber-500 text-stone-950 shadow-xs'
                         : 'bg-white text-stone-700 hover:bg-amber-100/70 border border-stone-200'
@@ -105,7 +109,7 @@ export default function AppLayout({
                     <span aria-hidden="true">{item.icon}</span>
                     <span>{item.label}</span>
                     <span
-                      className={`hidden lg:inline-flex text-[11px] font-mono px-1.5 py-0.5 rounded ${
+                      className={`hidden 2xl:inline-flex text-[11px] font-mono px-1.5 py-0.5 rounded ${
                         isActive ? 'bg-stone-950/10 text-stone-900' : 'bg-stone-100 text-stone-700'
                       }`}
                     >
